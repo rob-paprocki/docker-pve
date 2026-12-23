@@ -15,7 +15,7 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
 
 ### `fnsys/dockhand`
 
-- **Pinned at:** `DOCKHAND_TAG` default (currently `v1.0.57`); image name in `DOCKHAND_IMAGE` (also published as `ghcr.io/finsys/dockhand`).
+- **Pinned at:** `DOCKHAND_TAG` default (currently `v1.0.62`); image name in `DOCKHAND_IMAGE` (also published as `ghcr.io/finsys/dockhand`).
 - **Source:** [`fnsys/dockhand`](https://hub.docker.com/r/fnsys/dockhand) on Docker Hub, [`Finsys/dockhand`](https://github.com/Finsys/dockhand) on GitHub. Business Source License 1.1; each version converts to Apache 2.0 four years after release.
 - **Breaking signals:** first boot drives Dockhand through its HTTP API, so any change to these breaks it. Breakage fails closed: Dockhand stays on `127.0.0.1` and `journalctl -u initial-startup` shows the failing call.
   - `GET`/`POST /api/environments` (socket environment)

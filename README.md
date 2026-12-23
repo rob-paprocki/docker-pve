@@ -23,7 +23,7 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 - **Dockhand is password-protected before port 3000 opens.** First boot creates Dockhand's `admin` account and turns its login on while Dockhand listens only on `127.0.0.1`, then publishes it on port 3000. If a required step fails, Dockhand stays on `127.0.0.1` and setup runs again on the next boot.
 - **Nothing left to install.** Docker, the packages and the first-boot service go into Debian's official cloud image before the VM starts.
 - **Containers kept up to date.** Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. It can send the results to a notification channel. Debian's own packages are [up to you](#troubleshooting-and-faq).
-- **Careful with secrets and remote code.** Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The community-scripts helper file is pinned by commit, and the Dockhand and Dockge images by tag.
+- **Careful with secrets and remote code.** Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The Dockhand and Dockge images are pinned by tag.
 - **Ready for the paired stack.** A `deploy` user with uid and gid 1000 in the `docker` group, plus `git` and `python3-venv`.
 
 **Does not:** set a static IP (the VM starts on DHCP), run on arm64 hosts, or keep Debian's own packages patched for you. [Known limitations](#known-limitations) has the rest.
@@ -34,7 +34,7 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 
 - **Proxmox VE** 8.0 to 8.9 or 9.0 to 9.9, on an amd64 host. The script exits on any other version or architecture.
 - **A root shell** on the Proxmox node. The script refuses to run as another user or through `sudo`. Over SSH it asks you to confirm and suggests the Proxmox web shell instead.
-- **Storage** that accepts VM disk images. If there are several, the script asks which one to use. It needs room for the VM's disk (25 GiB by default).
+- **Storage** that accepts VM disk images. If there are several, the script asks which one to use. It needs room for the VM's disk (30 GiB by default).
 - **Free space in the host's temporary folder** (`/tmp`, or `$TMPDIR` if set). It holds the Debian image, about 400 MB to download and bigger once packages are installed, and a resized copy of it.
 - **Host network:** outbound HTTPS to `raw.githubusercontent.com` (this script), `cloud.debian.org` (the image and `SHA512SUMS`; it redirects the image download to a mirror), and `download.docker.com` and the Debian package mirrors (packages installed into the image). If the script has to install `libguestfs-tools`, it also needs the host's own apt repositories.
 - **VM network:** a DHCP server on the VM's bridge, and access to Docker Hub on first boot to pull the Dockhand image (and Dockge's).
@@ -111,7 +111,7 @@ After a first "Proceed?" confirmation, the wizard asks "Use Default Settings?".
 |---|---|
 | VM ID | Next free ID |
 | Machine type | i440fx |
-| Disk size | 25 GiB |
+| Disk size | 30 GiB |
 | Hostname | `docker` |
 | CPU cores | 2 |
 | RAM | 4096 MiB |
@@ -166,12 +166,12 @@ DOCKHAND_IMAGE=registry.example.lan/fnsys/dockhand \
 ```
 
 - **`DOCKHAND_IMAGE`**, default `fnsys/dockhand`. The Dockhand image written into `/opt/dockhand/compose.yaml`, without the tag. Point it at a copy in your own registry if the VM can't reach Docker Hub.
-- **`DOCKHAND_TAG`**, default `v1.0.57`. The Dockhand image tag. First boot configures Dockhand through its HTTP API, so a tag that changes that API makes first boot fail, and Dockhand then stays on `127.0.0.1`.
+- **`DOCKHAND_TAG`**, default `v1.0.62`. The Dockhand image tag. First boot configures Dockhand through its HTTP API, so a tag that changes that API makes first boot fail, and Dockhand then stays on `127.0.0.1`.
 - **`DOCKGE_TAG`**, default `1.5.0`. The `louislam/dockge` image tag, used only when you install Dockge.
 
 ## What the VM contains
 
-- **Dockhand** (`fnsys/dockhand:v1.0.57`), the Docker manager and image updater. Port 3000 (HTTP), folder `/opt/dockhand`.
+- **Dockhand** (`fnsys/dockhand:v1.0.62`), the Docker manager and image updater. Port 3000 (HTTP), folder `/opt/dockhand`.
 - **Dockge** (`louislam/dockge:1.5.0`), optional, a second compose UI. Port 5001 (HTTP), folder `/opt/stacks/dockge`. Advanced mode only.
 
 The VM also gets:
@@ -345,7 +345,7 @@ Since 4.0.0 the script installs Dockhand instead of both, with Dockge as an opti
 - No GPG check of the Debian image, until Debian's cloud team signs per-distribution images. The monthly [external-upstream-watch](.github/workflows/external-upstream-watch.yml) workflow opens an issue when a signature file appears.
 - amd64 only. The script exits on other architectures, such as Proxmox on ARM (PiMox).
 - Each run downloads the current `trixie/latest` image and the current Docker CE packages, so two runs weeks apart can produce slightly different VMs. Only the two container images are pinned; [UPSTREAMS.md](UPSTREAMS.md) lists each pin and how to bump it.
-- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). No pull request records a full run on Proxmox VE, so the supported versions come from the script's version check, not from a test matrix.
+- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container: a fresh install with a notification URL, then a re-run. No pull request records a full run on Proxmox VE, so the supported versions come from the script's version check, not from a test matrix.
 
 ## Getting help
 

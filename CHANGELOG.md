@@ -10,6 +10,19 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-23
+**Upgrading:** nothing to do for new VMs. On a VM you already have, update Dockhand with its own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
+
+### Changed
+
+- New VMs get a 30 GiB disk by default (was 25 GiB). Advanced mode still lets you set any size.
+
+### Fixed
+
+- New VMs get Dockhand `v1.0.62` (was `v1.0.57`). Since [v1.0.60](https://github.com/Finsys/dockhand/releases/tag/v1.0.60), recreating a stack no longer restarts every container afterwards, which used to stop containers that share another one's network (`network_mode: service:...`) while they were starting. The qbittorrent-vpn-docker stack is built that way. Dockhand's own [upgrade notes](https://github.com/Finsys/dockhand/blob/v1.0.62/src/lib/data/upgrade-notes.md) for 1.0.62 only concern git stacks and Hawser agents, and first boot sets up neither.
+- When the script picks a VM ID on its own, it now reliably skips one that still has a leftover LVM volume. Before, that check could occasionally miss it.
+- The README no longer says the script uses a pinned community-scripts helper file. 4.2.0 removed it.
+
 ## [4.2.0] - 2026-11-25
 **Upgrading:** nothing to do. If you set `DIAGNOSTICS` or `API_FUNC_REF`, you can remove them; the script ignores both now.
 

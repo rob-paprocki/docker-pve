@@ -38,14 +38,14 @@ METHOD=""
 NSAPP="docker-vm"
 var_os="debian"
 var_version="13"
-DISK_SIZE="25G"
+DISK_SIZE="30G"
 SCRIPT_VERSION="2025.10"
 
 # Container image tags, bumpable in one place.
 # Dockhand is the Docker manager and also applies image updates (a nightly
 # environment-wide schedule seeded at first boot), so no Watchtower runs.
 DOCKHAND_IMAGE="${DOCKHAND_IMAGE:-fnsys/dockhand}"
-DOCKHAND_TAG="${DOCKHAND_TAG:-v1.0.57}"
+DOCKHAND_TAG="${DOCKHAND_TAG:-v1.0.62}"
 # Dockge is optional (Advanced settings, off by default).
 DOCKGE_TAG="${DOCKGE_TAG:-1.5.0}"
 
@@ -103,7 +103,7 @@ function get_valid_nextid() {
       try_id=$((try_id + 1))
       continue
     fi
-    if lvs --noheadings -o lv_name | grep -qE "(^|[-_])${try_id}($|[-_])"; then
+    if grep -qE "(^|[-_])${try_id}($|[-_])" < <(lvs --noheadings -o lv_name || true); then
       try_id=$((try_id + 1))
       continue
     fi
@@ -213,7 +213,7 @@ function default_settings() {
   FORMAT=",efitype=4m"
   MACHINE=""
   DISK_CACHE=""
-  DISK_SIZE="25G"
+  DISK_SIZE="30G"
   HN="docker"
   CPU_TYPE=""
   CORE_COUNT="2"
