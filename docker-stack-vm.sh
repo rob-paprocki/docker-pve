@@ -208,6 +208,69 @@ function exit-script() {
   exit
 }
 
+# The URL schemes Dockhand v1.0.62 can send to: the switch in sendToAppriseUrl,
+# src/lib/server/notifications/index.ts. Check them again on a bump (UPSTREAMS.md).
+NOTIFICATION_SCHEMES="discord discords slack slacks mmost mmosts tgram gotify gotifys ntfy ntfys bark barks signal signals apprise apprises pushover pover mqtt mqtts json jsons workflows zabbix zabbixs"
+
+# Set NOTIFICATION_URL from what was typed. The scheme is lowercased, because
+# Dockhand's senders match it case-sensitively, and Discord's https webhook URL
+# becomes discord://. Returns 1 for a scheme Dockhand has no sender for, and for a
+# Discord URL of the wrong shape. Nothing else is checked, so a mistake later in
+# the URL only shows when Dockhand sends. Empty input means no notifications.
+# Nothing is printed: the URL is a secret and must not reach a command line.
+function normalize_notification_url() {
+  local url="$1" scheme query="" result=""
+  local web='^https?://((ptb|canary)\.)?discord(app)?\.com/api(/v[0-9]+)?/webhooks/([0-9]+)/([A-Za-z0-9_-]+)/?(\?(.*))?$'
+  local short='^(discords?)://([0-9]+)/([A-Za-z0-9_-]+)/?(\?.*)?$'
+  url="${url#"${url%%[![:space:]]*}"}"
+  url="${url%"${url##*[![:space:]]}"}"
+  NOTIFICATION_URL=""
+  [ -z "$url" ] && return 0
+
+  [[ $url == *://?* ]] || return 1
+  scheme="${url%%://*}"
+  scheme="${scheme,,}"
+  [[ $scheme =~ ^[a-z]+$ ]] || return 1
+  url="${scheme}://${url#*://}"
+
+  if [[ $scheme == http || $scheme == https ]]; then
+    shopt -s nocasematch
+    if [[ $url =~ $web ]]; then
+      result="discord://${BASH_REMATCH[5]}/${BASH_REMATCH[6]}"
+      query="&${BASH_REMATCH[8]}&"
+      # thread_id decides where the message lands, so it is the one parameter kept.
+      [[ $query =~ \&thread_id=([0-9]+)\& ]] && result+="?thread_id=${BASH_REMATCH[1]}"
+    fi
+    shopt -u nocasematch
+  elif [[ $scheme == discord || $scheme == discords ]]; then
+    if [[ $url =~ $short ]]; then
+      result="${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+    fi
+  elif [[ " $NOTIFICATION_SCHEMES " == *" $scheme "* ]]; then
+    result="$url"
+  fi
+
+  [ -n "$result" ] || return 1
+  NOTIFICATION_URL="$result"
+}
+
+# Ask for the notification URL until it is empty or usable. Cancel exits, like
+# every other prompt. The box hides what is typed, because the URL is a secret.
+function ask_notification_url() {
+  local entered
+  while true; do
+    entered=$(whiptail --backtitle "Proxmox VE Helper Scripts" --passwordbox "Notification URL for Dockhand alerts (optional, press Enter to skip).\nPaste a Discord webhook URL, or an Apprise-style URL such as\nntfys://ntfy.example.com/updates. What you type is hidden." 12 74 --title "NOTIFICATION URL" --cancel-button Exit-Script 3>&1 1>&2 2>&3) || exit-script
+    normalize_notification_url "$entered" && break
+    # Esc on this box returns 255; go back to the prompt as Enter does.
+    whiptail --backtitle "Proxmox VE Helper Scripts" --title "NOTIFICATION URL" --msgbox "Dockhand cannot send to that URL. It accepts a Discord webhook URL,\nor a URL that starts with one of these and then ://\n\n${NOTIFICATION_SCHEMES}\n\nA discord:// URL is discord://webhook_id/webhook_token.\nYou can also leave the box empty." 16 74 || true
+  done
+  if [ -z "$NOTIFICATION_URL" ]; then
+    echo -e "${INFO}${BOLD}${DGN}No notification URL provided.${CL}"
+  else
+    echo -e "${INFO}${BOLD}${DGN}Notification URL set.${CL}"
+  fi
+}
+
 function default_settings() {
   VMID=$(get_valid_nextid)
   FORMAT=",efitype=4m"
@@ -254,6 +317,7 @@ function default_settings() {
   # Default-mode reuses the root password for the Dockhand admin to avoid
   # a second prompt. Advanced mode asks separately.
   DOCKHAND_ADMIN_PASSWORD="$ROOT_PASSWORD"
+  ask_notification_url
   echo -e "${CREATING}${BOLD}${DGN}Creating a Docker VM using the above default settings${CL}"
 }
 
@@ -339,15 +403,7 @@ function advanced_settings() {
   echo -e "${GATEWAY}${BOLD}${DGN}IPv6 Enabled: ${BGN}$ENABLE_IPV6${CL}"
   echo -e "${GATEWAY}${BOLD}${DGN}Network: ${BGN}DHCP${CL} (set a reservation on your DHCP server, or edit the VM after boot)"
 
-  if NOTIFICATION_URL=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Enter a notification URL for Dockhand's update results (optional)\nApprise-style: ntfys://, discord://, tgram://, gotify://, slack://, pover://.\nExample: ntfys://ntfy.example.com/updates" 11 78 --title "NOTIFICATION URL" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-     if [ -z "$NOTIFICATION_URL" ]; then
-        echo -e "${INFO}${BOLD}${DGN}No notification URL provided.${CL}"
-     else
-        echo -e "${INFO}${BOLD}${DGN}Notification URL set.${CL}"
-     fi
-  else
-    exit-script
-  fi
+  ask_notification_url
 
   if ROOT_PASSWORD=$(whiptail --backtitle "Proxmox VE Helper Scripts" --passwordbox "Set a root password for the VM" 10 60 --title "ROOT PASSWORD" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
     if [ -z "$ROOT_PASSWORD" ]; then
@@ -603,7 +659,8 @@ cat <<'EOF' >"$TEMP_DIR/initial-startup.sh"
 # published on 127.0.0.1 only, configured and locked down through its API
 # from here, and republished on the LAN only after an unauthenticated API
 # call is refused. Any failure exits non-zero with Dockhand still on
-# loopback; the unit stays enabled and retries on the next boot.
+# loopback; the unit stays enabled and retries on the next boot. The alert
+# settings are the exception: those only warn.
 set -euo pipefail
 
 # VM_HOSTNAME and TIMEZONE, written by docker-stack-vm.sh.
@@ -613,16 +670,21 @@ set -euo pipefail
 API=http://127.0.0.1:3000/api
 SECRETS=/opt/dockhand_secrets
 UPDATE_CRON="0 4 * * *"
+CHANNEL="Update results"
+# The nightly update reports through batch_update_success (failures included)
+# and auto_update_blocked. auto_update_success and auto_update_failed come from
+# per-container update schedules.
+EVENTS='["batch_update_success", "auto_update_success", "auto_update_failed", "auto_update_blocked", "container_unhealthy", "container_oom", "disk_space_warning", "newer_version_available", "vulnerability_critical"]'
 
 log() { echo "[initial-startup] $*"; }
 
 # api METHOD PATH [JSON]: call the local Dockhand API and print the response
 # body. The JSON body goes in on stdin so secrets never reach a command line.
-# Fails on HTTP >= 400.
+# Fails on HTTP >= 400, or when no reply arrives within two minutes.
 api() {
   local method=$1 path=$2 body=${3:-} out code
   out=$(mktemp)
-  code=$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code}' -X "$method" \
+  code=$(printf '%s' "$body" | curl -sS --max-time 120 -o "$out" -w '%{http_code}' -X "$method" \
     -H 'Content-Type: application/json' --data-binary @- "$API$path") || code=000
   cat "$out"
   rm -f "$out"
@@ -635,6 +697,63 @@ api() {
 # py CODE [ARGS...]: run a small Python snippet (stdin = previous API reply).
 py() { python3 -c "$1" "${@:2}"; }
 
+# Alert setup. All of it is optional: the caller only warns when a function
+# fails, which turns "set -e" off inside, so each step returns on its own.
+
+# disk_limit_gb SIZE: how much Docker data, in GB, triggers the disk warning on
+# a filesystem of SIZE GB. 70% leaves room for the system and your own files.
+disk_limit_gb() {
+  local limit=$(($1 * 70 / 100))
+  [ "$limit" -ge 1 ] || limit=1
+  echo "$limit"
+}
+
+# Dockhand's default percentage mode needs a pool size that neither overlay2
+# nor the containerd image store reports, so set a limit in GB.
+set_disk_warning() {
+  local size limit
+  size=$(df -Pk /var/lib/docker | awk 'NR == 2 { print int($2 / 1048576) }') || return 1
+  [[ $size =~ ^[1-9][0-9]*$ ]] || return 1
+  limit=$(disk_limit_gb "$size")
+  api POST "/environments/$ENV_ID/disk-warning" '{"enabled": true, "mode": "absolute", "thresholdGb": '"$limit"'}' >/dev/null || return 1
+  # Dockhand reports success even for a field it ignored, so read it back.
+  api GET "/environments/$ENV_ID/disk-warning" | py 'import json,sys
+d = json.load(sys.stdin)
+sys.exit(0 if (d.get("mode"), d.get("thresholdGb")) == ("absolute", int(sys.argv[1])) else 1)' "$limit" || return 1
+  log "Disk warning: above $limit GB of Docker data."
+}
+
+# Advisory only: reports a newer version tag for images pinned to one (Dockge,
+# for example). Dockhand leaves its own container out of this check.
+enable_version_check() {
+  api POST /settings/semver '{"enabled": true, "maxBump": "major", "matchFlavor": true, "includePrerelease": false}' >/dev/null
+}
+
+# One channel for the wizard's URL, subscribed for this environment. Safe to
+# repeat after an interrupted run: the channel is found by name, and a second
+# POST of its subscription would get 409, so an existing one is updated.
+add_notification_channel() {
+  local reply id body
+  reply=$(api GET /notifications) || return 1
+  id=$(printf '%s' "$reply" | py 'import json,sys
+for n in json.load(sys.stdin):
+    if n.get("name") == sys.argv[1]:
+        print(n["id"]); break' "$CHANNEL") || return 1
+  if [ -z "$id" ]; then
+    body=$(py 'import json,sys; print(json.dumps({"type": "apprise", "name": sys.argv[2], "enabled": True, "config": {"urls": [open(sys.argv[1]).read().strip()]}}))' "$SECRETS/notification_url" "$CHANNEL") || return 1
+    id=$(api POST /notifications "$body" | py 'import json,sys; print(json.load(sys.stdin)["id"])') || return 1
+  fi
+  reply=$(api GET "/environments/$ENV_ID/notifications") || return 1
+  reply=$(printf '%s' "$reply" | py 'import json,sys
+print("yes" if any(n.get("notificationId") == int(sys.argv[1]) for n in json.load(sys.stdin)) else "no")' "$id") || return 1
+  if [ "$reply" = yes ]; then
+    api PUT "/environments/$ENV_ID/notifications/$id" '{"enabled": true, "eventTypes": '"$EVENTS"'}' >/dev/null || return 1
+  else
+    api POST "/environments/$ENV_ID/notifications" '{"notificationId": '"$id"', "enabled": true, "eventTypes": '"$EVENTS"'}' >/dev/null || return 1
+  fi
+  log "Notification channel set up."
+}
+
 # Optional Dockge (installed only when chosen in the wizard).
 if [ -f /opt/stacks/dockge/compose.yaml ]; then
   (cd /opt/stacks/dockge && docker compose up -d)
@@ -643,13 +762,13 @@ fi
 cd /opt/dockhand
 DOCKHAND_BIND=127.0.0.1 docker compose up -d
 for _ in $(seq 1 90); do
-  curl -s -o /dev/null "$API/auth/settings" && break
+  curl -s --max-time 10 -o /dev/null "$API/auth/settings" && break
   sleep 2
 done
 
 # Once authentication is on, anonymous API calls get 401: an earlier run
 # finished seeding (it may have failed later, e.g. while republishing).
-if [ "$(curl -s -o /dev/null -w '%{http_code}' "$API/environments")" = 401 ]; then
+if [ "$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$API/environments")" = 401 ]; then
   log "Dockhand authentication is already enabled; skipping seeding."
 else
   # 1. Local Docker environment (reused if an earlier partial run made it).
@@ -672,17 +791,16 @@ for e in json.load(sys.stdin):
   api POST "/environments/$ENV_ID/update-check" "$(py 'import json,sys; print(json.dumps({"enabled": True, "cron": sys.argv[1], "autoUpdate": True, "vulnerabilityCriteria": "more_than_current"}))' "$UPDATE_CRON")" >/dev/null
   log "Auto-update scheduled: '$UPDATE_CRON' ($TIMEZONE)"
 
-  # 4. Optional notification channel for update results. A bad URL is
-  #    logged, not fatal: it can be fixed later under Settings > Notifications.
-  if [ -s "$SECRETS/notification_url" ] &&
-    ! api GET /notifications | py 'import json,sys; sys.exit(0 if any(n.get("name") == "Update results" for n in json.load(sys.stdin)) else 1)'; then
-    if NOTIF_ID=$(api POST /notifications "$(py 'import json,sys; print(json.dumps({"type": "apprise", "name": "Update results", "enabled": True, "config": {"urls": [open(sys.argv[1]).read().strip()]}}))' "$SECRETS/notification_url")" \
-        | py 'import json,sys; print(json.load(sys.stdin)["id"])') &&
-      api POST "/environments/$ENV_ID/notifications" '{"notificationId": '"$NOTIF_ID"', "enabled": true, "eventTypes": ["auto_update_success", "auto_update_failed", "auto_update_blocked"]}' >/dev/null; then
-      log "Notification channel added."
-    else
-      log "WARNING: could not add the notification channel; add it in Dockhand under Settings > Notifications."
-    fi
+  # 4. Optional alerts. A failure here is logged and never stops the admin
+  #    account and authentication below. The disk limit and version check are
+  #    set with or without a URL, so a channel added later gets them too.
+  set_disk_warning ||
+    log "WARNING: could not set the disk warning; set it in Dockhand under Settings > Environments, on the Activity tab."
+  enable_version_check ||
+    log "WARNING: could not turn on the newer-version check; turn it on in Dockhand under Settings > General, 'Newer version tags'."
+  if [ -s "$SECRETS/notification_url" ]; then
+    add_notification_channel ||
+      log "WARNING: could not set up the notification channel. In Dockhand, add it under Settings > Notifications if it is missing, then attach it on the environment's Notifications tab."
   fi
 
   # 5. Adopt stacks already in /opt/stacks (Dockge, when installed).
@@ -703,7 +821,7 @@ print(json.dumps({"stacks": [{"name": s["name"], "composePath": s["composePath"]
 fi
 
 # Publish on the LAN only once the API refuses anonymous requests.
-code=$(curl -s -o /dev/null -w '%{http_code}' "$API/environments")
+code=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$API/environments")
 if [ "$code" != 401 ]; then
   log "ERROR: anonymous API request returned HTTP $code, not 401; leaving Dockhand on 127.0.0.1."
   exit 1

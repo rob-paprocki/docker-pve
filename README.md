@@ -22,7 +22,8 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 
 - **Dockhand is password-protected before port 3000 opens.** First boot creates Dockhand's `admin` account and turns its login on while Dockhand listens only on `127.0.0.1`, then publishes it on port 3000. If a required step fails, Dockhand stays on `127.0.0.1` and setup runs again on the next boot.
 - **Nothing left to install.** Docker, the packages and the first-boot service go into Debian's official cloud image before the VM starts.
-- **Containers kept up to date.** Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. It can send the results to a notification channel. Debian's own packages are [up to you](#troubleshooting-and-faq).
+- **Containers kept up to date.** Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. Debian's own packages are [up to you](#troubleshooting-and-faq).
+- **Alerts, if you want them.** Paste a Discord webhook URL or an Apprise-style URL and Dockhand [tells you](#notifications) what the nightly update did, when a container turns unhealthy or runs out of memory, when Docker's data passes a size limit, and when a pinned image has a newer version tag.
 - **Careful with secrets and remote code.** Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The Dockhand and Dockge images are pinned by tag.
 - **Ready for the paired stack.** A `deploy` user with uid and gid 1000 in the `docker` group, plus `git` and `python3-venv`.
 
@@ -48,7 +49,7 @@ As root on the Proxmox host:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rob-paprocki/docker-pve/main/docker-stack-vm.sh)"
 ```
 
-Confirm the first prompt, then answer **Yes** to "Use Default Settings?" for a VM with the [defaults](#wizard-options) and a single password prompt, or choose **Advanced** to set everything yourself.
+Confirm the first prompt, then answer **Yes** to "Use Default Settings?" for a VM with the [defaults](#wizard-options), where you only type a root password and, if you want alerts, a notification URL. Or choose **Advanced** to set everything yourself.
 
 > [!CAUTION]
 > This runs a script from the internet as root on your Proxmox host. Read it before you run it on a host you care about ([trust model](#trust-model-and-security)). To run a fixed version instead of the moving `main` branch, replace `main` in the URL with a release tag from the [Releases](https://github.com/rob-paprocki/docker-pve/releases) page, such as `v4.0.0`, or with a commit SHA.
@@ -104,7 +105,7 @@ On first boot, `initial-startup.service`:
 
 After a first "Proceed?" confirmation, the wizard asks "Use Default Settings?".
 
-- **Default** asks only for the root password and uses the values in the table.
+- **Default** asks for the root password and a notification URL, which you can skip with Enter. It uses the values in the table for everything else.
 - **Advanced** asks for every setting, in the table's order, with those values filled in as defaults, except that the Dockhand password gets its own prompt. Then it asks "Ready to create the VM?", and **Do-Over** there starts the questions again.
 
 | Setting | Default |
@@ -118,7 +119,7 @@ After a first "Proceed?" confirmation, the wizard asks "Use Default Settings?".
 | Bridge | `vmbr0` |
 | MAC address | Random, `02:…` |
 | IPv6 | On |
-| Notification URL | None |
+| Notification URL | Asked, optional |
 | Root password | Asked |
 | Dockhand password | The root password |
 | Install Dockge | No |
@@ -134,7 +135,7 @@ What the prompts accept:
 - **Hostname:** converted to lower case with spaces removed.
 - **MAC address:** a locally administered random one is filled in; blank also means that one.
 - **IPv6:** No writes a sysctl file that turns IPv6 off in the guest.
-- **Notification URL:** optional. An Apprise-style URL for Dockhand's update results ([formats](#troubleshooting-and-faq)).
+- **Notification URL:** optional, and Enter skips it. Takes a Discord webhook URL as Discord shows it, or an Apprise-style URL that Dockhand can send to ([formats](#troubleshooting-and-faq)). What you type is hidden. Other schemes, such as `mailto://` or an ordinary `https://` address, are refused and asked again, and so is a Discord URL of the wrong shape. The wizard doesn't check the rest of the URL. **Exit-Script** ends the script, as on the other prompts.
 - **Root password:** required. In Default mode it must be at least 8 characters, because it's also the Dockhand password.
 - **Dockhand `admin` password:** asked separately in Advanced mode; at least 8 characters, Dockhand's own minimum.
 - **SSH public key for `deploy`:** optional. It must start with an OpenSSH key type such as `ssh-ed25519`; anything else is dropped with a message.
@@ -201,12 +202,34 @@ On first boot, `initial-startup.service` sets Dockhand up with:
 - `/opt/stacks` as the folder it scans for stacks, and as the folder for stacks you create in Dockhand;
 - a nightly update at 04:00 in the Proxmox host's timezone, which checks every container for a newer image and updates it. The rule to block an update whose new image has more known vulnerabilities is set too, but Dockhand ships with no scanner, so until you pick one under **Settings → Environments →** the VM's environment **→ Security → Vulnerability scanning** every update goes through unchecked;
 - the stacks already in `/opt/stacks` adopted, which at first boot means Dockge's own stack if you installed it;
-- a notification channel called "Update results" for succeeded, failed and blocked updates (blocked ones need a scanner), if you gave a notification URL;
+- a disk warning limit and the check for newer version tags, with or without a notification URL;
+- a notification channel called "Update results", if you gave a notification URL, subscribed to the [alerts below](#notifications);
 - an `admin` account, with local authentication on.
 
 Containers that share another container's network (the paired stack's qBittorrent shares Gluetun's) are reconnected when the nightly update replaces that container.
 
 Dockhand doesn't update itself on that schedule. It shows a new release in its sidebar and updates itself when you click it. Afterwards, set the new tag in `/opt/dockhand/compose.yaml`, so a later `docker compose up -d` there doesn't roll it back.
+
+### Notifications
+
+If you gave a notification URL, the channel gets these:
+
+| Alert | Sent when |
+|---|---|
+| Update result | The nightly update had updates to apply |
+| Unhealthy | A container's health check starts failing |
+| Out of memory | A container is killed for using too much |
+| Disk space | Docker's data passes the limit |
+| Newer version | A pinned image has a newer version tag |
+| Critical vulnerability | A scan finds one |
+
+The update message lists the containers that were updated, plus any that failed or were blocked in the same run. If nothing was updated, it names no containers. Blocked updates also get a message of their own, which does name them. To see which ones failed, open the run's log under **Schedules** in Dockhand. The channel is also subscribed to the success and failure events of per-container update schedules, if you add any. "Unhealthy" needs a container with a health check, such as the paired stack's Gluetun, so you hear when its VPN is in trouble. The critical vulnerability alert stays quiet until you turn on a scanner.
+
+**Disk limit.** First boot sets it to 70% of the size of the VM's root filesystem, about 20 GB on the default 30 GiB disk. It counts Docker's images, the files containers write, volumes and build cache. It doesn't count folders mounted from the VM, such as your stacks' folders under `/opt/stacks`, so it won't tell you the whole disk is filling up. Layers that several images share are counted once per image. Dockhand checks every five minutes and repeats the warning at most once an hour. To change the limit, or after you grow the disk, open **Settings → Environments**, edit the environment and set **Disk space warnings** on the **Activity** tab.
+
+**Newer versions.** The nightly update also looks for newer version tags, such as a Dockge release after 1.5.0. It only reports them and never changes your compose files. Tags such as `latest` or `16` are skipped, because the check needs at least two numbers, as in `1.5`. Dockhand leaves itself out of this check, so it won't message you about its own releases; its sidebar shows them. The setting is under **Settings → General → Newer version tags**.
+
+A container that stops or exits sends nothing for that alone, so stopping one by hand stays quiet. To add or remove events, edit the environment and use its **Notifications** tab.
 
 ## Trust model and security
 
@@ -226,7 +249,7 @@ Nothing else is sourced into the script, and it sends no telemetry.
 
 Dockhand starts with authentication off and lets whoever reaches it first create the admin account. So `initial-startup.service` publishes Dockhand on `127.0.0.1` only, configures it and creates the `admin` account through its API, and turns authentication on. It republishes Dockhand on port 3000 only after an anonymous API request is refused.
 
-The admin password and notification URL wait in `/opt/dockhand_secrets` and are deleted once that succeeds. If a required step fails, Dockhand stays on `127.0.0.1`, the secrets stay in place, and the service runs again on the next boot. Two steps only log a warning when they fail: adding the notification channel, and adopting the stacks found in `/opt/stacks`. `journalctl -u initial-startup` on the VM shows what happened.
+The admin password and notification URL wait in `/opt/dockhand_secrets` and are deleted once that succeeds. If a required step fails, Dockhand stays on `127.0.0.1`, the secrets stay in place, and the service runs again on the next boot. Some steps only log a warning when they fail: the disk limit, the newer-version check, the notification channel, and adopting the stacks found in `/opt/stacks`. `journalctl -u initial-startup` on the VM shows what happened.
 
 ### Residual risks
 
@@ -283,15 +306,22 @@ Dockge runs its own bundled Docker Compose (v2.34.0 in Dockge 1.5.0), not the VM
 <details>
 <summary>What notification URL formats does Dockhand accept?</summary>
 
-Dockhand takes Apprise-style URLs, in the formats [Apprise lists for each service](https://github.com/caronc/apprise#supported-notifications). The wizard's prompt names `ntfys://`, `discord://`, `tgram://`, `gotify://`, `slack://` and `pover://`. Some examples:
+Dockhand takes Apprise-style URLs, but only for the services it has its own sender for. These are the schemes in Dockhand v1.0.62:
+
+- `discord`, `discords`, `slack`, `slacks`, `mmost`, `mmosts`, `tgram`
+- `gotify`, `gotifys`, `ntfy`, `ntfys`, `bark`, `barks`, `signal`, `signals`
+- `pushover`, `pover`, `mqtt`, `mqtts`, `json`, `jsons`, `workflows`, `zabbix`, `zabbixs`
+- `apprise`, `apprises`: your own [Apprise API](https://github.com/caronc/apprise-api) server, for services that aren't listed here
+
+Some examples:
 
 - ntfy over HTTPS: `ntfys://ntfy.example.com/updates`
-- Discord: `discord://webhook_id/webhook_token`
+- Discord: `discord://webhook_id/webhook_token`. The wizard also takes the `https://discord.com/api/webhooks/…` URL that Discord gives you and converts it. Dockhand's own settings page doesn't, so use the `discord://` form there.
 - Telegram: `tgram://bot_token/chat_id`
 - Gotify: `gotify://host/token`
 - Pushover: `pover://user_key@api_token`
 
-A URL Dockhand rejects at first boot only logs a warning. In Default mode there's no prompt at all. Either way, add or fix the channel in Dockhand under **Settings → Notifications**.
+The wizard puts the scheme in lower case. If you add a URL in Dockhand yourself, type the scheme in lower case there, or sending can fail. Dockhand doesn't test a URL when it saves it. To check yours, or to add one later, go to **Settings → Notifications** and use **Test**. A channel you add yourself also needs attaching to the environment, on the environment's **Notifications** tab.
 
 </details>
 
@@ -345,7 +375,7 @@ Since 4.0.0 the script installs Dockhand instead of both, with Dockge as an opti
 - No GPG check of the Debian image, until Debian's cloud team signs per-distribution images. The monthly [external-upstream-watch](.github/workflows/external-upstream-watch.yml) workflow opens an issue when a signature file appears.
 - amd64 only. The script exits on other architectures, such as Proxmox on ARM (PiMox).
 - Each run downloads the current `trixie/latest` image and the current Docker CE packages, so two runs weeks apart can produce slightly different VMs. Only the two container images are pinned; [UPSTREAMS.md](UPSTREAMS.md) lists each pin and how to bump it.
-- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container: a fresh install with a notification URL, then a re-run. No pull request records a full run on Proxmox VE, so the supported versions come from the script's version check, not from a test matrix.
+- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. No pull request records a full run on Proxmox VE, so the supported versions come from the script's version check, not from a test matrix.
 
 ## Getting help
 

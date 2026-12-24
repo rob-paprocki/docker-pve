@@ -20,6 +20,7 @@ Planned work is in [ROADMAP.md](ROADMAP.md), with an issue for each item.
   ```
 
   Then check `journalctl -u initial-startup -b` on the new VM, and say what you ran in the test plan.
+- Run `python3 -m unittest discover -s tests`. It runs the first-boot script against a stand-in for Dockhand's API and checks how the wizard converts notification URLs. It needs bash, curl and python3, and no Docker.
 - Keep the [lint workflow](.github/workflows/lint.yml) passing; the pull request template asks you to confirm it does. It runs on every pull request to `main` and every push to it, and does two things:
   - runs `shellcheck` at warning severity on the shell scripts. To run the same check before you push, use `shellcheck --severity=warning docker-stack-vm.sh docs/images/render.sh`, which picks up the repository's `.shellcheckrc`;
   - fails if a tracked Markdown file has a Mermaid block, or shows an image from the repository that doesn't switch with the reader's light or dark theme. The [Images and diagrams](#images-and-diagrams) section below says how to make one that does.

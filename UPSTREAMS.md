@@ -21,13 +21,19 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
   - `GET`/`POST /api/environments` (socket environment)
   - `POST /api/settings/general` (`externalStackPaths`, `defaultTimezone`)
   - `POST /api/environments/{id}/update-check` (`cron`, `autoUpdate`, `vulnerabilityCriteria: more_than_current`)
-  - `GET`/`POST /api/notifications`, `POST /api/environments/{id}/notifications` (event types `auto_update_success`, `auto_update_failed`, `auto_update_blocked`)
+  - `GET`/`POST /api/notifications` (`type: apprise`, `config.urls`), and `GET`/`POST /api/environments/{id}/notifications` plus `PUT .../notifications/{notificationId}` (a second `POST` for the same channel returns 409)
+  - the event types `batch_update_success`, `auto_update_success`, `auto_update_failed`, `auto_update_blocked`, `container_unhealthy`, `container_oom`, `disk_space_warning`, `newer_version_available`, `vulnerability_critical`. Dockhand stores an unknown name and then drops it when it reads the list, so a renamed event fails silently: compare with `NOTIFICATION_EVENT_TYPES` in `src/lib/server/db.ts`
+  - which job sends what: the nightly environment update sends `batch_update_success` (failures included) and `auto_update_blocked`; `auto_update_success` and `auto_update_failed` come from per-container schedules (`src/lib/server/scheduler/tasks/`)
+  - `POST`/`GET /api/environments/{id}/disk-warning` (`mode: absolute`, `thresholdGb`). It answers success even for a field it ignores, so first boot reads it back. Percentage mode needs a pool size that overlay2 and the containerd image store don't report
+  - `POST /api/settings/semver` (`enabled`, `maxBump`, `matchFlavor`, `includePrerelease`; omitted fields are reset)
+  - the URL schemes Dockhand can send to: the `switch` in `sendToAppriseUrl` (`src/lib/server/notifications/index.ts`). The wizard refuses any other scheme, so on a bump copy changes into `NOTIFICATION_SCHEMES` in `docker-stack-vm.sh`, the list in `tests/test_first_boot.py` and the README's formats answer. A scheme Dockhand gains and the wizard lacks is one it wrongly refuses
+  - the `discord://ID/TOKEN` URL form. The wizard converts Discord's `https://` webhook URL to it, because Dockhand can't send to the `https://` one
   - `POST /api/stacks/scan` and `/api/stacks/adopt`
   - `GET`/`POST /api/users`: creating the first user without a session while no admin exists, and that user becoming Admin
   - `PUT /api/auth/settings` (`authEnabled`)
   - anonymous API requests returning 401 once authentication is on
   - the `DATA_DIR` and `STACKS_DIR` environment variables, and the 8-character password minimum the wizard mirrors
-- **Bump by hand:** change `DOCKHAND_TAG`, then render the heredocs and run `initial-startup.sh` against the new image on a scratch Docker host to confirm first boot still completes. On existing VMs, use Dockhand's own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
+- **Bump by hand:** change `DOCKHAND_TAG`, then render the heredocs and run `initial-startup.sh` against the new image on a scratch Docker host to confirm first boot still completes with no `WARNING` lines. `tests/test_first_boot.py` uses a stand-in API, so it can't tell you the real one changed. On existing VMs, use Dockhand's own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
 
 ### `louislam/dockge`
 
@@ -55,7 +61,7 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
 
 ### Diagram tools (`docs/images/`)
 
-- **Pinned at:** `docs/images/package.json` and `package-lock.json`: `@mermaid-js/mermaid-cli` 12.2.0, `mermaid` 12.3.0 (an npm `overrides` entry) and `puppeteer` 25.13.0.
+- **Pinned at:** `docs/images/package.json` and `package-lock.json`: `@mermaid-js/mermaid-cli` 12.2.0, `mermaid` 12.3.0 (an npm `overrides` entry) and `puppeteer` 25.18.1.
 - **Used for:** rendering the README diagrams with `docs/images/render.sh` (see CONTRIBUTING.md, "Images and diagrams"). Nothing here runs on a Proxmox host or in the VM.
 - **Breaking signals:** a Mermaid release that changes layout, the `classic` look or label wrapping shows up as different SVGs after a re-render; `postprocess.py` refuses to build the theme-aware SVG if the light and dark renders stop matching outside their stylesheet.
 - **Bump by hand:** change the versions in `docs/images/package.json`, run `npm install --package-lock-only` in `docs/images/` to refresh the lock file, run `docs/images/render.sh`, and check every diagram again at phone width in both themes. Dependabot (`npm` ecosystem, `docs/images/`) opens the same bump in the development repository; do it by hand only when you need it sooner.

@@ -10,6 +10,26 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-24
+**Upgrading:** nothing to do for new VMs. Default mode asks one more question, which Enter skips. VMs you already have don't change. To get the same alerts on one, open its environment in Dockhand. On the **Notifications** tab, tick **Batch update completed** and the other events you want. On the **Activity** tab, set **Disk space warnings** to **Absolute (GB)** with a limit. Then turn on **Settings → General → Newer version tags**.
+
+### Added
+
+- The notification channel on new VMs also reports containers that turn unhealthy or run out of memory, Docker's data passing 70% of the disk's size, newer version tags for pinned images such as Dockge, and critical vulnerabilities once you turn on a scanner. Dockhand's own releases aren't reported, because Dockhand leaves itself out of that check.
+- New VMs get the disk limit and the newer-version check even without a notification URL.
+- The wizard accepts a Discord webhook URL as Discord shows it and converts it for Dockhand.
+
+### Changed
+
+- Default mode asks for the notification URL too. Press Enter to skip it.
+- The notification URL is hidden as you type it, and the wizard asks again for a URL whose scheme Dockhand can't send to, such as `mailto://` or an ordinary `https://` address.
+
+### Fixed
+
+- The notification channel now reports what the nightly update did. It was subscribed only to events that the nightly update doesn't send, apart from blocked updates, which need a scanner.
+- First boot no longer waits forever on a Dockhand API call that never answers. After two minutes the call counts as failed.
+- If first boot is interrupted while setting up the notification channel, the next boot finishes its subscription.
+
 ## [4.3.0] - 2026-12-23
 **Upgrading:** nothing to do for new VMs. On a VM you already have, update Dockhand with its own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
 
