@@ -29,6 +29,7 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
   - the URL schemes Dockhand can send to: the `switch` in `sendToAppriseUrl` (`src/lib/server/notifications/index.ts`). The wizard refuses any other scheme, so on a bump copy changes into `NOTIFICATION_SCHEMES` in `docker-stack-vm.sh`, the list in `tests/test_first_boot.py` and the README's formats answer. A scheme Dockhand gains and the wizard lacks is one it wrongly refuses
   - the `discord://ID/TOKEN` URL form. The wizard converts Discord's `https://` webhook URL to it, because Dockhand can't send to the `https://` one
   - `POST /api/stacks/scan` and `/api/stacks/adopt`
+  - the CPU its image needs. v1.0.62 exits at once on a CPU without x86-64-v2, which is why `cpu_check` in `docker-stack-vm.sh` sets the VM's CPU type. Running the first-boot script in a container on a modern host doesn't show this, so on a bump build a VM with the script and wait for port 3000
   - `GET`/`POST /api/users`: creating the first user without a session while no admin exists, and that user becoming Admin
   - `PUT /api/auth/settings` (`authEnabled`)
   - anonymous API requests returning 401 once authentication is on

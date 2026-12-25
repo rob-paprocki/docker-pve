@@ -189,6 +189,23 @@ function arch_check() {
   fi
 }
 
+# Without a CPU type, qm create gives the VM kvm64, which lacks x86-64-v2. The
+# Dockhand image needs that: on kvm64 it exits at once, again and again.
+# x86-64-v2-AES is what the Proxmox web interface picks for a new VM.
+function cpu_check() {
+  local flag
+  for flag in cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3; do
+    if ! grep -qwm1 "$flag" /proc/cpuinfo; then
+      msg_error "This host's CPU is too old for Dockhand, which needs x86-64-v2 (missing: $flag)."
+      exit 1
+    fi
+  done
+  CPU_TYPE=" -cpu x86-64-v2"
+  if grep -qwm1 aes /proc/cpuinfo; then
+    CPU_TYPE+="-AES"
+  fi
+}
+
 function ssh_check() {
   if command -v pveversion >/dev/null 2>&1; then
     if [ -n "${SSH_CLIENT:+x}" ]; then
@@ -278,7 +295,6 @@ function default_settings() {
   DISK_CACHE=""
   DISK_SIZE="30G"
   HN="docker"
-  CPU_TYPE=""
   CORE_COUNT="2"
   RAM_SIZE="4096"
   BRG="vmbr0"
@@ -496,6 +512,7 @@ function start_script() {
 }
 check_root
 arch_check
+cpu_check
 pve_check
 ssh_check
 

@@ -317,6 +317,39 @@ class FirstBootTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
+class CpuTypeTests(unittest.TestCase):
+    """The VM's CPU type. Dockhand's image does not run on Proxmox's kvm64."""
+    V2 = "cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3"
+
+    def check(self, flags):
+        with tempfile.NamedTemporaryFile("w", suffix="cpuinfo") as f:
+            f.write("processor\t: 0\nflags\t\t: fpu %s lm\n" % flags)
+            f.flush()
+            body = cut(r"^(function cpu_check\(\) \{\n.*?^\}\n)").replace("/proc/cpuinfo", f.name)
+            return subprocess.run(
+                ["bash", "-Eeuo", "pipefail", "-c",
+                 'msg_error() { echo "$1"; }\n%s\ncpu_check; echo "[$CPU_TYPE]"' % body],
+                capture_output=True, text=True, timeout=20)
+
+    def test_same_type_as_the_web_interface(self):
+        self.assertEqual(self.check(self.V2 + " aes").stdout, "[ -cpu x86-64-v2-AES]\n")
+
+    def test_host_without_aes(self):
+        self.assertEqual(self.check(self.V2 + " vaes").stdout, "[ -cpu x86-64-v2]\n")
+
+    def test_too_old_a_host_stops_before_the_wizard(self):
+        for flag in self.V2.split():
+            run = self.check("aes " + self.V2.replace(flag, ""))
+            self.assertEqual(run.returncode, 1, flag)
+            self.assertIn("missing: %s" % flag, run.stdout)
+        self.assertLess(SCRIPT.index("\ncpu_check\n"), SCRIPT.index("\nstart_script\n"))
+
+    def test_the_vm_gets_it(self):
+        self.assertRegex(SCRIPT, r"\nqm create \$VMID [^\n]*\$\{CPU_TYPE\} -cores")
+        # Nothing may empty it again after the check.
+        self.assertEqual(re.findall(r'CPU_TYPE=""', SCRIPT), ['CPU_TYPE=""'])
+
+
 class NotificationUrlTests(unittest.TestCase):
     LIST = cut(r"^(NOTIFICATION_SCHEMES=[^\n]*)\n")
     FUNCTION = LIST + "\n" + cut(r"^(function normalize_notification_url\(\) \{.*?^\})\n")

@@ -33,7 +33,7 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 
 ### Requirements
 
-- **Proxmox VE** 8.0 to 8.9 or 9.0 to 9.9, on an amd64 host. The script exits on any other version or architecture.
+- **Proxmox VE** 8.0 to 8.9 or 9.0 to 9.9, on an amd64 host whose CPU supports x86-64-v2, which nearly all do since about 2010. The script exits on any other version, architecture or CPU.
 - **A root shell** on the Proxmox node. The script refuses to run as another user or through `sudo`. Over SSH it asks you to confirm and suggests the Proxmox web shell instead.
 - **Storage** that accepts VM disk images. If there are several, the script asks which one to use. It needs room for the VM's disk (30 GiB by default).
 - **Free space in the host's temporary folder** (`/tmp`, or `$TMPDIR` if set). It holds the Debian image, about 400 MB to download and bigger once packages are installed, and a resized copy of it.
@@ -78,7 +78,7 @@ The diagram's Mermaid source is [`docs/images/how-it-works-host.mmd`](docs/image
 
 On the host, the script:
 
-1. Asks you to confirm and checks for root, amd64 and Proxmox VE 8 or 9. Over SSH it asks you to confirm again.
+1. Asks you to confirm and checks for root, amd64, a CPU with x86-64-v2, and Proxmox VE 8 or 9. Over SSH it asks you to confirm again.
 2. Runs the wizard, then asks which storage pool to use if there's a choice.
 3. Downloads Debian's official 13 (trixie) `nocloud` cloud image, the variant without cloud-init, and checks it against Debian's `SHA512SUMS`.
 4. Uses `virt-customize` to write the root password, packages, `deploy` user, compose files, secrets and `initial-startup.service` into the image, and to install Docker CE and the Compose plugin from Docker's own apt repository.
@@ -148,6 +148,7 @@ Neither mode asks for a static IP, so the VM always starts on DHCP. [The FAQ](#t
 These settings are the same in both modes:
 
 - **Firmware:** UEFI (OVMF) with a 4 MiB EFI vars disk.
+- **CPU type:** `x86-64-v2-AES`, or `x86-64-v2` on a host without AES.
 - **Disk controller:** VirtIO SCSI. On storage other than directory, NFS or Btrfs, the disk also gets `discard=on,ssd=1`.
 - **Network:** a VirtIO NIC on the chosen bridge, DHCP, no VLAN tag or MTU. Set those on the VM's network device in Proxmox if you need them.
 - **Guest agent:** installed in the guest and enabled on the VM.
@@ -281,6 +282,8 @@ journalctl -u initial-startup -b
 docker ps
 ```
 
+If it shows Dockhand as `Restarting`, look at `docker logs dockhand`. "CPU does not support x86-64-v2" means the VM was built with a version before 4.4.1, which left it with an old CPU type: shut it down, run `qm set <VM ID> --cpu x86-64-v2-AES` on the Proxmox host and start it again.
+
 If `docker ps` doesn't list Dockhand at all, the image pull failed, so check that the VM can reach Docker Hub.
 
 If it shows Dockhand on `127.0.0.1:3000->3000/tcp`, first boot hasn't finished, and the log names the call that failed. A `DOCKHAND_TAG` override whose API differs from what the script expects is one cause. Fix the cause, then run `systemctl start initial-startup` or reboot. The first-boot script reuses whatever an earlier run created, so running it again is safe.
@@ -375,7 +378,7 @@ Since 4.0.0 the script installs Dockhand instead of both, with Dockge as an opti
 - No GPG check of the Debian image, until Debian's cloud team signs per-distribution images. The monthly [external-upstream-watch](.github/workflows/external-upstream-watch.yml) workflow opens an issue when a signature file appears.
 - amd64 only. The script exits on other architectures, such as Proxmox on ARM (PiMox).
 - Each run downloads the current `trixie/latest` image and the current Docker CE packages, so two runs weeks apart can produce slightly different VMs. Only the two container images are pinned; [UPSTREAMS.md](UPSTREAMS.md) lists each pin and how to bump it.
-- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. No pull request records a full run on Proxmox VE, so the supported versions come from the script's version check, not from a test matrix.
+- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. On 2026-12-24 the whole script ran in Default mode on Proxmox VE 9.3.1: the VM came up with Dockhand locked down, and the paired stack was installed in it from its own README. No other Proxmox VE version has had such a run, so the rest of the supported range comes from the script's version check.
 
 ## Getting help
 

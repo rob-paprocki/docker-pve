@@ -10,6 +10,13 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.4.1] - 2026-12-25
+**Upgrading:** nothing to do for new VMs. Every VM built with an earlier version has an old CPU type that Dockhand 1.0.62 doesn't run on. Shut the VM down, run `qm set <VM ID> --cpu x86-64-v2-AES` on the Proxmox host and start it again. If Dockhand never came up (4.3.0 and 4.4.0), first boot then finishes by itself. On an older VM where Dockhand works, do it before you update Dockhand.
+
+### Fixed
+
+- Dockhand didn't start on VMs built with 4.3.0 or 4.4.0. The script left the CPU type to Proxmox, which picked `kvm64`, and the Dockhand image needs a newer one (x86-64-v2). New VMs get `x86-64-v2-AES`, as VMs made in the Proxmox web interface do. The script stops at the start if the host's own CPU is too old.
+
 ## [4.4.0] - 2026-12-24
 **Upgrading:** nothing to do for new VMs. Default mode asks one more question, which Enter skips. VMs you already have don't change. To get the same alerts on one, open its environment in Dockhand. On the **Notifications** tab, tick **Batch update completed** and the other events you want. On the **Activity** tab, set **Disk space warnings** to **Absolute (GB)** with a limit. Then turn on **Settings → General → Newer version tags**.
 
