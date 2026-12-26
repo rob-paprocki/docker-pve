@@ -10,6 +10,13 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.4.2] - 2026-12-26
+**Upgrading:** nothing to do.
+
+### Changed
+
+- README: step 4 of "After it finishes" now gives the paired qBittorrent stack's new one-line installer. It was tested on a VM built with 4.4.1.
+
 ## [4.4.1] - 2026-12-25
 **Upgrading:** nothing to do for new VMs. Every VM built with an earlier version has an old CPU type that Dockhand 1.0.62 doesn't run on. Shut the VM down, run `qm set <VM ID> --cpu x86-64-v2-AES` on the Proxmox host and start it again. If Dockhand never came up (4.3.0 and 4.4.0), first boot then finishes by itself. On an older VM where Dockhand works, do it before you update Dockhand.
 

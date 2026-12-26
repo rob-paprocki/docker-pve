@@ -62,7 +62,7 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
 
 ### Diagram tools (`docs/images/`)
 
-- **Pinned at:** `docs/images/package.json` and `package-lock.json`: `@mermaid-js/mermaid-cli` 12.2.0, `mermaid` 12.3.0 (an npm `overrides` entry) and `puppeteer` 25.18.1.
+- **Pinned at:** `docs/images/package.json` and `package-lock.json`: `@mermaid-js/mermaid-cli` 12.2.0, `mermaid` 12.3.0 (an npm `overrides` entry) and `puppeteer` 25.19.0.
 - **Used for:** rendering the README diagrams with `docs/images/render.sh` (see CONTRIBUTING.md, "Images and diagrams"). Nothing here runs on a Proxmox host or in the VM.
 - **Breaking signals:** a Mermaid release that changes layout, the `classic` look or label wrapping shows up as different SVGs after a re-render; `postprocess.py` refuses to build the theme-aware SVG if the light and dark renders stop matching outside their stylesheet.
 - **Bump by hand:** change the versions in `docs/images/package.json`, run `npm install --package-lock-only` in `docs/images/` to refresh the lock file, run `docs/images/render.sh`, and check every diagram again at phone width in both themes. Dependabot (`npm` ecosystem, `docs/images/`) opens the same bump in the development repository; do it by hand only when you need it sooner.

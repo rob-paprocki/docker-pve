@@ -63,7 +63,13 @@ Confirm the first prompt, then answer **Yes** to "Use Default Settings?" for a V
 > [!IMPORTANT]
 > Dockge gets none of the first-boot lock-down. First boot publishes it on port 5001 straight away, before Dockhand, and the first person to open it creates its admin account, so do step 3 as soon as you can.
 
-4. Deploy a stack. For the paired qBittorrent stack, follow its [Setup](https://github.com/rob-paprocki/qbittorrent-vpn-docker#setup) as root on the VM. It clones the stack into `/opt/stacks/torrent-stack`, prepares its folders for uid 1000 and starts its setup editor on port 9191. Then adopt the stack in Dockhand as its [docker-pve section](https://github.com/rob-paprocki/qbittorrent-vpn-docker#deploy-on-the-paired-docker-pve-vm-dockhand) describes. Keep the `torrent-stack` folder name: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
+4. Deploy a stack. For the paired qBittorrent stack, run its [Docker installer](https://github.com/rob-paprocki/qbittorrent-vpn-docker/blob/main/platforms/docker/README.md) as root on the VM:
+
+   ```bash
+   bash -c "$(curl -fsSL https://raw.githubusercontent.com/rob-paprocki/qbittorrent-vpn-docker/main/platforms/docker/install.sh)"
+   ```
+
+   It puts the stack in `/opt/stacks/torrent-stack`, starts its setup editor on port 9191 and prints the editor's password. Enter your VPN settings there and press **Apply**. Then adopt the stack in Dockhand as its [docker-pve section](https://github.com/rob-paprocki/qbittorrent-vpn-docker#deploy-on-the-paired-docker-pve-vm-dockhand) describes. Keep the `torrent-stack` folder name: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
 
 ## How it works
 
