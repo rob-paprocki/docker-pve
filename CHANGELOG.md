@@ -10,6 +10,13 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-27
+**Upgrading:** nothing to do. Only VMs you build with this version adopt new stacks automatically.
+
+### Added
+
+- Dockhand now lists new stacks by itself, as Dockge does. Put a folder with a compose file in `/opt/stacks` and a small service on the VM adopts it within half a minute. It starts nothing, and a stack you remove from Dockhand stays removed. The service keeps a Dockhand API token on the VM that only root can read. The Advanced wizard asks about it, and the README says how to turn it off later.
+
 ## [4.4.2] - 2026-12-26
 **Upgrading:** nothing to do.
 

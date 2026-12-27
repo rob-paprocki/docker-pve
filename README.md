@@ -23,6 +23,7 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 - **Dockhand is password-protected before port 3000 opens.** First boot creates Dockhand's `admin` account and turns its login on while Dockhand listens only on `127.0.0.1`, then publishes it on port 3000. If a required step fails, Dockhand stays on `127.0.0.1` and setup runs again on the next boot.
 - **Nothing left to install.** Docker, the packages and the first-boot service go into Debian's official cloud image before the VM starts.
 - **Containers kept up to date.** Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. Debian's own packages are [up to you](#troubleshooting-and-faq).
+- **New stacks list themselves.** Put a folder with a compose file in `/opt/stacks` and Dockhand lists it as a stack within half a minute. Dockhand alone waits for you to adopt each one by hand.
 - **Alerts, if you want them.** Paste a Discord webhook URL or an Apprise-style URL and Dockhand [tells you](#notifications) what the nightly update did, when a container turns unhealthy or runs out of memory, when Docker's data passes a size limit, and when a pinned image has a newer version tag.
 - **Careful with secrets and remote code.** Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The Dockhand and Dockge images are pinned by tag.
 - **Ready for the paired stack.** A `deploy` user with uid and gid 1000 in the `docker` group, plus `git` and `python3-venv`.
@@ -69,7 +70,7 @@ Confirm the first prompt, then answer **Yes** to "Use Default Settings?" for a V
    bash -c "$(curl -fsSL https://raw.githubusercontent.com/rob-paprocki/qbittorrent-vpn-docker/main/platforms/docker/install.sh)"
    ```
 
-   It puts the stack in `/opt/stacks/torrent-stack`, starts its setup editor on port 9191 and prints the editor's password. Enter your VPN settings there and press **Apply**. Then adopt the stack in Dockhand as its [docker-pve section](https://github.com/rob-paprocki/qbittorrent-vpn-docker#deploy-on-the-paired-docker-pve-vm-dockhand) describes. Keep the `torrent-stack` folder name: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
+   It puts the stack in `/opt/stacks/torrent-stack`, starts its setup editor on port 9191 and prints the editor's password. Enter your VPN settings there and press **Apply**. Dockhand lists the stack by itself; if you turned that off in the wizard, use **Stacks → Adopt**. Keep changing its settings in its own editor. Keep the `torrent-stack` folder name too: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
 
 ## How it works
 
@@ -87,12 +88,12 @@ On the host, the script:
 1. Asks you to confirm and checks for root, amd64, a CPU with x86-64-v2, and Proxmox VE 8 or 9. Over SSH it asks you to confirm again.
 2. Runs the wizard, then asks which storage pool to use if there's a choice.
 3. Downloads Debian's official 13 (trixie) `nocloud` cloud image, the variant without cloud-init, and checks it against Debian's `SHA512SUMS`.
-4. Uses `virt-customize` to write the root password, packages, `deploy` user, compose files, secrets and `initial-startup.service` into the image, and to install Docker CE and the Compose plugin from Docker's own apt repository.
+4. Uses `virt-customize` to write the root password, packages, `deploy` user, compose files, secrets, `initial-startup.service` and `dockhand-adopt.service` into the image, and to install Docker CE and the Compose plugin from Docker's own apt repository.
 5. Resizes the image to your disk size, creates the VM, imports the disk and, if you chose to, starts the VM.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-vm-dark.svg">
-  <img alt="Flowchart of the first boot in the VM, run by initial-startup.service. It starts Dockge on port 5001 if you chose it, then starts Dockhand on 127.0.0.1 port 3000 and waits for its API. Then comes a question. Does Dockhand refuse an anonymous API request? No means it isn't set up yet, so the unit configures it through the API (Docker environment, /opt/stacks, 04:00 updates, notifications, adopting existing stacks), then creates the admin account and turns authentication on. Yes means an earlier boot already did this. Either way, the same question comes again. Does Dockhand refuse an anonymous API request now? If yes, the unit republishes Dockhand on port 3000, deletes the secrets and disables itself. If no, or if a required call failed during setup, it exits with an error, Dockhand stays on 127.0.0.1, and the unit runs again on the next boot." src="docs/images/how-it-works-vm-light.svg">
+  <img alt="Flowchart of the first boot in the VM, run by initial-startup.service. It starts Dockge on port 5001 if you chose it, then starts Dockhand on 127.0.0.1 port 3000 and waits for its API. Then comes a question. Does Dockhand refuse an anonymous API request? No means it isn't set up yet, so the unit configures it through the API (Docker environment, /opt/stacks, 04:00 updates, notifications, adopting existing stacks), then creates the admin account and turns authentication on. Yes means an earlier boot already did this. Either way, the same question comes again. Does Dockhand refuse an anonymous API request now? If yes, the unit creates the API token for automatic adoption (if you kept it on), republishes Dockhand on port 3000, turns the adoption on, deletes the secrets and disables itself. If no, or if a required call failed during setup, it exits with an error, Dockhand stays on 127.0.0.1, and the unit runs again on the next boot." src="docs/images/how-it-works-vm-light.svg">
 </picture>
 
 The diagram's Mermaid source is [`docs/images/how-it-works-vm.mmd`](docs/images/how-it-works-vm.mmd).
@@ -101,7 +102,7 @@ On first boot, `initial-startup.service`:
 
 1. Starts Dockge if you chose it, then Dockhand on `127.0.0.1` only. Docker pulls each image as it starts.
 2. Configures Dockhand through its API and creates the `admin` account, turning authentication on last. It skips this when Dockhand already refuses anonymous requests, because an earlier boot got that far.
-3. Publishes Dockhand on port 3000, deletes the secrets and disables itself, but only once Dockhand refuses an anonymous request. If that check or a required call fails, it exits with an error, leaves Dockhand on `127.0.0.1`, and runs again on the next boot.
+3. Publishes Dockhand on port 3000, turns on [automatic adoption](#automatic-adoption) unless you chose No, deletes the secrets and disables itself, but only once Dockhand refuses an anonymous request. If that check or a required call fails, it exits with an error, leaves Dockhand on `127.0.0.1`, and runs again on the next boot.
 
 [First-boot lock-down](#first-boot-lock-down) explains why it works this way.
 
@@ -129,6 +130,7 @@ After a first "Proceed?" confirmation, the wizard asks "Use Default Settings?".
 | Root password | Asked |
 | Dockhand password | The root password |
 | Install Dockge | No |
+| Adopt new stacks | Yes |
 | SSH key for `deploy` | None |
 | Root SSH login | Off |
 | Start VM when done | Yes |
@@ -144,6 +146,7 @@ What the prompts accept:
 - **Notification URL:** optional, and Enter skips it. Takes a Discord webhook URL as Discord shows it, or an Apprise-style URL that Dockhand can send to ([formats](#troubleshooting-and-faq)). What you type is hidden. Other schemes, such as `mailto://` or an ordinary `https://` address, are refused and asked again, and so is a Discord URL of the wrong shape. The wizard doesn't check the rest of the URL. **Exit-Script** ends the script, as on the other prompts.
 - **Root password:** required. In Default mode it must be at least 8 characters, because it's also the Dockhand password.
 - **Dockhand `admin` password:** asked separately in Advanced mode; at least 8 characters, Dockhand's own minimum.
+- **Adopt new stacks:** No leaves `dockhand-adopt.service` off and creates no API token ([what it does](#automatic-adoption)).
 - **SSH public key for `deploy`:** optional. It must start with an OpenSSH key type such as `ssh-ed25519`; anything else is dropped with a message.
 - **Root SSH login:** Yes sets `PermitRootLogin yes` and, if you gave a key, adds it for root too.
 
@@ -189,6 +192,7 @@ The VM also gets:
 - A `deploy` user (uid and gid 1000, in the `docker` group, no password) so stacks that run as `PUID=1000`/`PGID=1000`, such as [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorrent-vpn-docker), can own their data folders under `/opt/stacks/` directly. Log in as `deploy` with the SSH key from the wizard, or with `su - deploy` from root.
 - `openssh-server`, `git` and `python3-venv`. The paired stack needs the last two: `git` to clone it, and `python3-venv` so its host-side setup editor (`scripts/setup.sh`) can build its Python venv. The Debian 13 `nocloud` image ships `python3` but neither of these.
 - `initial-startup.service`, which runs on first boot, starts Dockge (if you chose it) and Dockhand, configures Dockhand, and disables itself once it succeeds.
+- `dockhand-adopt.service`, which [adopts new stacks](#automatic-adoption) into Dockhand.
 - An empty `/etc/machine-id`, so the VM generates its own on first boot.
 
 Where things are:
@@ -198,8 +202,9 @@ Where things are:
 - `/opt/dockhand/data/`: Dockhand's data.
 - `/opt/dockhand/firstboot.env`: the VM's hostname and the host's timezone, for the first-boot script.
 - `/opt/stacks/dockge/`: Dockge's compose file and data, when installed.
-- `/opt/dockhand_secrets/`: the Dockhand password and notification URL, until first boot succeeds (folder 0700, files 0600).
-- `/usr/local/bin/initial-startup.sh`: the first-boot script that `initial-startup.service` runs.
+- `/opt/dockhand_secrets/`: the Dockhand password and notification URL, until first boot succeeds, and `api_token`, which `dockhand-adopt.service` keeps using (folder 0700, files 0600).
+- `/usr/local/bin/initial-startup.sh` and `/usr/local/bin/dockhand-adopt`: the scripts that the two services run.
+- `/var/lib/dockhand-adopt/handled.json`: the compose files `dockhand-adopt.service` has dealt with.
 
 ### Dockhand's first-boot setup
 
@@ -209,6 +214,7 @@ On first boot, `initial-startup.service` sets Dockhand up with:
 - `/opt/stacks` as the folder it scans for stacks, and as the folder for stacks you create in Dockhand;
 - a nightly update at 04:00 in the Proxmox host's timezone, which checks every container for a newer image and updates it. The rule to block an update whose new image has more known vulnerabilities is set too, but Dockhand ships with no scanner, so until you pick one under **Settings → Environments →** the VM's environment **→ Security → Vulnerability scanning** every update goes through unchecked;
 - the stacks already in `/opt/stacks` adopted, which at first boot means Dockge's own stack if you installed it;
+- an API token called `dockhand-adopt`, for [automatic adoption](#automatic-adoption);
 - a disk warning limit and the check for newer version tags, with or without a notification URL;
 - a notification channel called "Update results", if you gave a notification URL, subscribed to the [alerts below](#notifications);
 - an `admin` account, with local authentication on.
@@ -216,6 +222,16 @@ On first boot, `initial-startup.service` sets Dockhand up with:
 Containers that share another container's network (the paired stack's qBittorrent shares Gluetun's) are reconnected when the nightly update replaces that container.
 
 Dockhand doesn't update itself on that schedule. It shows a new release in its sidebar and updates itself when you click it. Afterwards, set the new tag in `/opt/dockhand/compose.yaml`, so a later `docker compose up -d` there doesn't roll it back.
+
+### Automatic adoption
+
+Dockge lists every folder in its stacks folder. Dockhand lists a stack it didn't create only after you adopt it, and has no setting to do that for you. `dockhand-adopt.service` fills the gap. It looks in `/opt/stacks` every 10 seconds and adopts each new `/opt/stacks/<folder>/compose.yaml` (or `compose.yml`, `docker-compose.yml`, `docker-compose.yaml`) through Dockhand's API, once the file has been left alone for 10 seconds.
+
+Adopting only adds the stack to Dockhand's list. It starts nothing and changes no file.
+
+Each compose file is handled once. If you remove a stack from Dockhand and keep its files, it stays removed until you delete the folder and create it again. A folder whose stack name Dockhand already has is left alone. Folders inside a stack's folder and hidden folders don't count.
+
+The service needs a Dockhand API token, which first boot creates. [Residual risks](#residual-risks) says what that means, and [the FAQ](#troubleshooting-and-faq) how to turn it off.
 
 ### Notifications
 
@@ -256,7 +272,7 @@ Nothing else is sourced into the script, and it sends no telemetry.
 
 Dockhand starts with authentication off and lets whoever reaches it first create the admin account. So `initial-startup.service` publishes Dockhand on `127.0.0.1` only, configures it and creates the `admin` account through its API, and turns authentication on. It republishes Dockhand on port 3000 only after an anonymous API request is refused.
 
-The admin password and notification URL wait in `/opt/dockhand_secrets` and are deleted once that succeeds. If a required step fails, Dockhand stays on `127.0.0.1`, the secrets stay in place, and the service runs again on the next boot. Some steps only log a warning when they fail: the disk limit, the newer-version check, the notification channel, and adopting the stacks found in `/opt/stacks`. `journalctl -u initial-startup` on the VM shows what happened.
+The admin password and notification URL wait in `/opt/dockhand_secrets` and are deleted once that succeeds. The API token for automatic adoption stays there. If a required step fails, Dockhand stays on `127.0.0.1`, the secrets stay in place, and the service runs again on the next boot. Some steps only log a warning when they fail: the disk limit, the newer-version check, the notification channel, adopting the stacks found in `/opt/stacks`, and turning on automatic adoption. `journalctl -u initial-startup` on the VM shows what happened.
 
 ### Residual risks
 
@@ -266,6 +282,7 @@ The admin password and notification URL wait in `/opt/dockhand_secrets` and are 
 The other risks you accept:
 
 - Dockhand, and Dockge when installed, have unrestricted access to `/var/run/docker.sock` on the guest, so a compromise of either is root on the guest. Dockhand also runs as root inside its container, which is its default.
+- With automatic adoption on, `/opt/dockhand_secrets/api_token` holds a Dockhand API token that doesn't expire. In Dockhand's free edition a token can do everything an admin can, from anywhere that reaches port 3000. Only root on the VM can read the file, and root already controls Docker there, but the token is also in any backup of the VM's disk.
 - The `deploy` user is in the `docker` group, which is equivalent to root on the guest.
 - The nightly update pulls and applies new images automatically, with no vulnerability check until you turn on a scanner (**Settings → Environments →** the VM's environment **→ Security → Vulnerability scanning**). With one on, it still can't catch a malicious image that has no known CVEs.
 - Dockge has no first-boot lock-down; see [After it finishes](#after-it-finishes).
@@ -309,6 +326,41 @@ Instead, reserve an address for the VM's MAC address on your DHCP server (the MA
 <summary>Why shouldn't I use Dockge's Start, Update or Deploy buttons?</summary>
 
 Dockge runs its own bundled Docker Compose (v2.34.0 in Dockge 1.5.0), not the VM's `docker-compose-plugin`. The two compute different config hashes, so Dockge's Start, Update and Deploy buttons recreate every container in the stack. Use Dockge for reading logs and editing files, and deploy from Dockhand or with `docker compose` on the VM.
+
+</details>
+
+<details>
+<summary>A new stack doesn't show up in Dockhand</summary>
+
+Dockhand should list it within half a minute of the compose file being saved. If it doesn't, these are the usual reasons:
+
+- The compose file isn't directly in a folder in `/opt/stacks`, or isn't called `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml`.
+- You removed the stack from Dockhand earlier and kept its files. It stays removed.
+- Dockhand already has a stack with the same name. The name is the compose file's `name:`, or else the folder's.
+- The API token was deleted in Dockhand.
+
+`journalctl -u dockhand-adopt` on the VM shows the last two and what was adopted. You can still adopt a stack by hand with **Stacks → Adopt** in Dockhand, which adds `-1` to a name it already has.
+
+</details>
+
+<details>
+<summary>How do I turn automatic adoption off or on?</summary>
+
+To turn it off, run this on the VM as root, then delete the `dockhand-adopt` token under **API tokens** in your Dockhand profile:
+
+```bash
+systemctl disable --now dockhand-adopt
+rm /opt/dockhand_secrets/api_token
+```
+
+To turn it on, or to replace a deleted token, create a token under **API tokens** in your Dockhand profile. Then run this as root, paste the token, and press Enter and Ctrl+D:
+
+```bash
+install -m 600 /dev/stdin /opt/dockhand_secrets/api_token
+systemctl enable --now dockhand-adopt
+```
+
+VMs built before 4.5.0 don't have the service.
 
 </details>
 
@@ -384,7 +436,7 @@ Since 4.0.0 the script installs Dockhand instead of both, with Dockge as an opti
 - No GPG check of the Debian image, until Debian's cloud team signs per-distribution images. The monthly [external-upstream-watch](.github/workflows/external-upstream-watch.yml) workflow opens an issue when a signature file appears.
 - amd64 only. The script exits on other architectures, such as Proxmox on ARM (PiMox).
 - Each run downloads the current `trixie/latest` image and the current Docker CE packages, so two runs weeks apart can produce slightly different VMs. Only the two container images are pinned; [UPSTREAMS.md](UPSTREAMS.md) lists each pin and how to bump it.
-- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. On 2026-12-24 the whole script ran in Default mode on Proxmox VE 9.3.1: the VM came up with Dockhand locked down, and the paired stack was installed in it from its own README. No other Proxmox VE version has had such a run, so the rest of the supported range comes from the script's version check.
+- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. On 2026-12-24 the whole script ran in Default mode on Proxmox VE 9.3.1: the VM came up with Dockhand locked down, and the paired stack was installed in it from its own README. On 2026-12-27 it ran the same way for automatic adoption: the paired stack, a compose file saved in two halves and a stack added while Dockhand was down were each listed once, and adoption kept working after a password change, a replaced token and a reboot. A stack deployed from Git was checked the same day in a Debian 13 container. No other Proxmox VE version has had such a run, so the rest of the supported range comes from the script's version check.
 
 ## Getting help
 

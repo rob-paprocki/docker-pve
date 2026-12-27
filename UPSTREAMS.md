@@ -28,13 +28,14 @@ The following tags live inside `docker-stack-vm.sh` as `${VAR:-default}` bash de
   - `POST /api/settings/semver` (`enabled`, `maxBump`, `matchFlavor`, `includePrerelease`; omitted fields are reset)
   - the URL schemes Dockhand can send to: the `switch` in `sendToAppriseUrl` (`src/lib/server/notifications/index.ts`). The wizard refuses any other scheme, so on a bump copy changes into `NOTIFICATION_SCHEMES` in `docker-stack-vm.sh`, the list in `tests/test_first_boot.py` and the README's formats answer. A scheme Dockhand gains and the wizard lacks is one it wrongly refuses
   - the `discord://ID/TOKEN` URL form. The wizard converts Discord's `https://` webhook URL to it, because Dockhand can't send to the `https://` one
-  - `POST /api/stacks/scan` and `/api/stacks/adopt`
+  - `POST /api/stacks/scan` and `/api/stacks/adopt`, and `GET /api/stacks/sources`. `dockhand-adopt.service` keeps using these and `GET /api/environments` after first boot, so a Dockhand update on an existing VM can break automatic adoption too. `journalctl -u dockhand-adopt` then says so
+  - `POST /api/auth/login`, `/api/auth/tokens` (needs the login's cookie and the password) and `/api/auth/logout`, for the API token. A failure here only turns automatic adoption off
   - the CPU its image needs. v1.0.62 exits at once on a CPU without x86-64-v2, which is why `cpu_check` in `docker-stack-vm.sh` sets the VM's CPU type. Running the first-boot script in a container on a modern host doesn't show this, so on a bump build a VM with the script and wait for port 3000
   - `GET`/`POST /api/users`: creating the first user without a session while no admin exists, and that user becoming Admin
   - `PUT /api/auth/settings` (`authEnabled`)
   - anonymous API requests returning 401 once authentication is on
   - the `DATA_DIR` and `STACKS_DIR` environment variables, and the 8-character password minimum the wizard mirrors
-- **Bump by hand:** change `DOCKHAND_TAG`, then render the heredocs and run `initial-startup.sh` against the new image on a scratch Docker host to confirm first boot still completes with no `WARNING` lines. `tests/test_first_boot.py` uses a stand-in API, so it can't tell you the real one changed. On existing VMs, use Dockhand's own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
+- **Bump by hand:** change `DOCKHAND_TAG`, then render the heredocs and run `initial-startup.sh` against the new image on a scratch Docker host to confirm first boot still completes with no `WARNING` lines, and that a new folder in `/opt/stacks` gets adopted. `tests/test_first_boot.py` uses a stand-in API, so it can't tell you the real one changed. On existing VMs, use Dockhand's own self-update, then set the same tag in `/opt/dockhand/compose.yaml`.
 
 ### `louislam/dockge`
 

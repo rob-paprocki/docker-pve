@@ -39,7 +39,7 @@ The version protects what people rely on when they run the script:
 - the one-liner in the README and the script's name and path (`docker-stack-vm.sh`);
 - the wizard: its modes (Default and Advanced), prompts, choices and defaults;
 - the environment variables it reads: `DOCKHAND_IMAGE`, `DOCKHAND_TAG`, `DOCKGE_TAG`;
-- what the VM it creates contains: the installed services and their ports (Dockhand 3000, Dockge 5001), the `deploy` user (uid 1000, in the `docker` group), the paths `/opt/stacks`, `/opt/dockhand` and `/opt/stacks/dockge`, and the first-boot behaviour of `initial-startup.service`;
+- what the VM it creates contains: the installed services and their ports (Dockhand 3000, Dockge 5001), the `deploy` user (uid 1000, in the `docker` group), the paths `/opt/stacks`, `/opt/dockhand` and `/opt/stacks/dockge`, the first-boot behaviour of `initial-startup.service`, and what `dockhand-adopt.service` adopts;
 - what the paired [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorrent-vpn-docker) stack depends on: the `/opt/stacks` location, uid and gid 1000, and `git` and `python3-venv` on the VM.
 
 Pick the bump from the most significant change in the release:

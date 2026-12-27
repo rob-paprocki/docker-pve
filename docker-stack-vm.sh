@@ -301,6 +301,7 @@ function default_settings() {
   START_VM="yes"
   NOTIFICATION_URL=""
   INSTALL_DOCKGE="no"
+  AUTO_ADOPT="yes"
   METHOD="default"
   ENABLE_ROOT_SSH="no"
   ENABLE_IPV6="yes"
@@ -314,6 +315,7 @@ function default_settings() {
   echo -e "${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}${BRG}${CL}"
   echo -e "${GATEWAY}${BOLD}${DGN}Start VM when completed: ${BGN}yes${CL}"
   echo -e "${CONTAINERTYPE}${BOLD}${DGN}Install Dockge: ${BGN}no${CL}"
+  echo -e "${CONTAINERTYPE}${BOLD}${DGN}Adopt New Stacks: ${BGN}yes${CL}"
   if ROOT_PASSWORD=$(whiptail --backtitle "Proxmox VE Helper Scripts" --passwordbox "Set a root password for the VM" 10 60 --title "ROOT PASSWORD" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
     if [ -z "$ROOT_PASSWORD" ]; then
       whiptail --msgbox "A password is required to continue." 10 60
@@ -459,6 +461,15 @@ function advanced_settings() {
     INSTALL_DOCKGE="no"
   fi
   echo -e "${CONTAINERTYPE}${BOLD}${DGN}Install Dockge: ${BGN}${INSTALL_DOCKGE}${CL}"
+
+  # Dockhand has no automatic adoption of its own. A question, because the
+  # service that adds it keeps a Dockhand API token on the VM.
+  if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "ADOPT NEW STACKS" --yesno "Adopt new stacks in /opt/stacks into Dockhand automatically?\n\nThis keeps a Dockhand API token on the VM, readable by root only." 11 66); then
+    AUTO_ADOPT="yes"
+  else
+    AUTO_ADOPT="no"
+  fi
+  echo -e "${CONTAINERTYPE}${BOLD}${DGN}Adopt New Stacks: ${BGN}${AUTO_ADOPT}${CL}"
 
   # Optional SSH public key for the 'deploy' user (and root, when root SSH is
   # enabled below). Keeping it empty leaves password-only auth in place.
@@ -664,7 +675,7 @@ services:
 EOF
 
 # Build-time values for the first-boot script; %q keeps them shell-safe.
-printf 'VM_HOSTNAME=%q\nTIMEZONE=%q\n' "$HN" "$TIMEZONE" >"$TEMP_DIR/firstboot.env"
+printf 'VM_HOSTNAME=%q\nTIMEZONE=%q\nAUTO_ADOPT=%q\n' "$HN" "$TIMEZONE" "$AUTO_ADOPT" >"$TEMP_DIR/firstboot.env"
 
 # First-boot script. Quoted heredoc: nothing in it is expanded here.
 cat <<'EOF' >"$TEMP_DIR/initial-startup.sh"
@@ -677,15 +688,17 @@ cat <<'EOF' >"$TEMP_DIR/initial-startup.sh"
 # from here, and republished on the LAN only after an unauthenticated API
 # call is refused. Any failure exits non-zero with Dockhand still on
 # loopback; the unit stays enabled and retries on the next boot. The alert
-# settings are the exception: those only warn.
+# settings and automatic adoption are the exception: those only warn.
 set -euo pipefail
 
-# VM_HOSTNAME and TIMEZONE, written by docker-stack-vm.sh.
+# VM_HOSTNAME, TIMEZONE and AUTO_ADOPT, written by docker-stack-vm.sh.
 # shellcheck source=/dev/null
 . /opt/dockhand/firstboot.env
 
 API=http://127.0.0.1:3000/api
 SECRETS=/opt/dockhand_secrets
+# The token dockhand-adopt.service uses. It stays after first boot.
+API_TOKEN=$SECRETS/api_token
 UPDATE_CRON="0 4 * * *"
 CHANNEL="Update results"
 # The nightly update reports through batch_update_success (failures included)
@@ -697,11 +710,13 @@ log() { echo "[initial-startup] $*"; }
 
 # api METHOD PATH [JSON]: call the local Dockhand API and print the response
 # body. The JSON body goes in on stdin so secrets never reach a command line.
-# Fails on HTTP >= 400, or when no reply arrives within two minutes.
+# Fails on HTTP >= 400, or when no reply arrives within two minutes. COOKIES
+# holds curl's cookie options while make_api_token is logged in.
+COOKIES=()
 api() {
   local method=$1 path=$2 body=${3:-} out code
   out=$(mktemp)
-  code=$(printf '%s' "$body" | curl -sS --max-time 120 -o "$out" -w '%{http_code}' -X "$method" \
+  code=$(printf '%s' "$body" | curl -sS --max-time 120 -o "$out" -w '%{http_code}' -X "$method" "${COOKIES[@]}" \
     -H 'Content-Type: application/json' --data-binary @- "$API$path") || code=000
   cat "$out"
   rm -f "$out"
@@ -769,6 +784,22 @@ print("yes" if any(n.get("notificationId") == int(sys.argv[1]) for n in json.loa
     api POST "/environments/$ENV_ID/notifications" '{"notificationId": '"$id"', "enabled": true, "eventTypes": '"$EVENTS"'}' >/dev/null || return 1
   fi
   log "Notification channel set up."
+}
+
+# Create the API token for dockhand-adopt.service. Dockhand only gives one to a
+# logged-in user who confirms the password. The caller only warns on failure.
+make_api_token() {
+  local jar token
+  jar=$(mktemp "$SECRETS/session.XXXXXX") || return 1
+  COOKIES=(-b "$jar" -c "$jar")
+  token=$(api POST /auth/login "$(py 'import json,sys; print(json.dumps({"username": "admin", "password": open(sys.argv[1]).read()}))' "$SECRETS/admin_password")" >/dev/null &&
+    api POST /auth/tokens "$(py 'import json,sys; print(json.dumps({"name": "dockhand-adopt", "password": open(sys.argv[1]).read()}))' "$SECRETS/admin_password")" \
+    | py 'import json,sys; print(json.load(sys.stdin)["token"])') || token=
+  api POST /auth/logout >/dev/null || true
+  COOKIES=()
+  rm -f "$jar"
+  [ -n "$token" ] || return 1
+  (umask 077 && printf '%s\n' "$token" >"$API_TOKEN.new") && mv "$API_TOKEN.new" "$API_TOKEN"
 }
 
 # Optional Dockge (installed only when chosen in the wizard).
@@ -843,8 +874,24 @@ if [ "$code" != 401 ]; then
   log "ERROR: anonymous API request returned HTTP $code, not 401; leaving Dockhand on 127.0.0.1."
   exit 1
 fi
+
+# Needs the login from above, so it is outside the seeding branch: a run that
+# was interrupted after turning authentication on still gets here.
+if [ "${AUTO_ADOPT:-no}" = yes ] && [ ! -s "$API_TOKEN" ]; then
+  make_api_token ||
+    log "WARNING: could not create an API token, so new stacks are not adopted automatically; use Stacks > Adopt in Dockhand."
+fi
+
 docker compose up -d
 log "Dockhand published on port 3000."
+
+if [ "${AUTO_ADOPT:-no}" = yes ] && [ -s "$API_TOKEN" ]; then
+  if systemctl enable --now dockhand-adopt.service; then
+    log "New stacks in /opt/stacks are adopted automatically."
+  else
+    log "WARNING: could not start dockhand-adopt.service, so new stacks are not adopted automatically."
+  fi
+fi
 
 rm -f "$SECRETS/admin_password" "$SECRETS/notification_url"
 systemctl disable initial-startup.service
@@ -860,6 +907,193 @@ Requires=docker.service network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/initial-startup.sh
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Automatic adoption. Always in the image, so it can be turned on later;
+# first boot enables it when it was chosen. Quoted heredoc.
+cat <<'EOF' >"$TEMP_DIR/dockhand-adopt"
+#!/usr/bin/python3 -I
+"""Adopts new stacks in /opt/stacks into Dockhand, run by dockhand-adopt.service.
+
+Dockhand only offers a stack it didn't create under Stacks > Adopt. This does
+that step. Adopting makes Dockhand list the stack; it starts and changes nothing.
+
+As in Dockge, a stack is a folder directly in /opt/stacks with a compose file in
+it. Each compose file is handled once and then remembered, so a stack you remove
+from Dockhand but keep on disk doesn't come back.
+"""
+import glob
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+API = "http://127.0.0.1:3000/api"
+STACKS = "/opt/stacks"
+TOKEN = "/opt/dockhand_secrets/api_token"
+STATE = "/var/lib/dockhand-adopt/handled.json"
+# Docker Compose's file names, in the order Dockhand looks for them.
+NAMES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")
+EVERY = 10      # seconds between looks at the folder; Dockhand is only asked about new stacks
+RETRY = 60      # seconds to wait after a problem
+SETTLE = 10     # leave a file alone until it hasn't changed for this many seconds
+
+
+class Problem(Exception):
+    """Dockhand can't be used right now. Tried again later, logged once."""
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def api(method, path, body=None):
+    try:
+        with open(TOKEN, encoding="ascii") as f:
+            token = f.read().strip()
+    except OSError as e:
+        raise Problem("Can't read the API token: %s" % e)
+    request = urllib.request.Request(
+        API + path, method=method, data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    # No proxy: Dockhand is on this machine.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=120) as reply:
+            return json.load(reply)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise Problem("Dockhand refuses the API token in %s. Create a new one in Dockhand "
+                          "(your profile, API tokens) and put it in that file." % TOKEN)
+        raise Problem("Dockhand answered %s %s with HTTP %d." % (method, path, e.code))
+    except (OSError, ValueError) as e:
+        raise Problem("No usable answer from Dockhand to %s %s: %s" % (method, path, e))
+
+
+def compose_files():
+    """The compose file of each stack folder. Hidden folders don't count."""
+    found = []
+    for folder in sorted(glob.glob(os.path.join(glob.escape(STACKS), "*"))):
+        if os.path.islink(folder):      # Dockhand doesn't follow these either
+            continue
+        files = [os.path.join(folder, name) for name in NAMES]
+        found += [f for f in files if os.path.isfile(f)][:1]
+    return found
+
+
+def ready(path):
+    """Whether a compose file is complete: it has services and is no longer changing."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        age = time.time() - os.stat(path).st_ctime
+    except OSError:
+        return False
+    # A time in the future means the clock was set back, not that the file is new.
+    return bool(re.search(r"^(services|include)\s*:", text, re.M)) and not 0 <= age < SETTLE
+
+
+def load_handled():
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def save_handled(handled):
+    with open(STATE + ".new", "w", encoding="utf-8") as f:
+        json.dump(sorted(handled), f, indent=1)
+    os.replace(STATE + ".new", STATE)
+
+
+def adopt(paths, handled):
+    """Adopt the stacks with these compose files, adding each to handled."""
+    try:
+        env = next((e["id"] for e in api("GET", "/environments")
+                    if e.get("connectionType") == "socket"), None)
+        if env is None:
+            raise Problem("Dockhand has no environment for this machine's Docker socket.")
+        known = api("GET", "/stacks/sources?env=%d" % env)
+        known_paths = {stack.get("composePath") for stack in known.values()}
+        names = {stack["composePath"]: stack["name"]
+                 for stack in api("POST", "/stacks/scan", {"path": STACKS})["discovered"]}
+        for path in paths:
+            name = names.get(path)
+            folder = os.path.basename(os.path.dirname(path))
+            # Dockhand puts a Git stack in a folder with the stack's name, but
+            # only stores the path once its first deploy has worked.
+            if path in known_paths or known.get(folder, {}).get("sourceType") == "git":
+                pass
+            elif name is None:
+                log("Dockhand doesn't offer %s for adoption; left alone." % path)
+            elif name in known:
+                log("Dockhand already has a stack called %s; %s left alone." % (name, path))
+            else:
+                reply = api("POST", "/stacks/adopt", {
+                    "stacks": [{"name": name, "composePath": path}], "environmentId": env})
+                if reply["adopted"]:
+                    log("Adopted %s (%s)." % (name, path))
+                    known[name] = {}
+                else:
+                    log("Dockhand didn't adopt %s: %s" % (path, reply["failed"][0]["error"]))
+            handled.add(path)
+    except (AttributeError, IndexError, KeyError, TypeError) as e:
+        raise Problem("Dockhand's API answered in a form this script doesn't know (%s: %s)."
+                      % (type(e).__name__, e))
+
+
+def look():
+    """One look at the folder. Asks Dockhand only when there is something new."""
+    before = load_handled()
+    found = compose_files()
+    handled = before & set(found)       # forget folders that are gone
+    new = [path for path in found if path not in handled and ready(path)]
+    try:
+        if new:
+            adopt(new, handled)
+    finally:
+        if handled != before:
+            save_handled(handled)
+
+
+def main():
+    problem = None
+    while True:
+        try:
+            look()
+            if problem:
+                log("Dockhand can be used again.")
+            problem = None
+        except Problem as e:
+            if str(e) != problem:
+                log("%s New stacks wait until this is solved." % e)
+            problem = str(e)
+        time.sleep(RETRY if problem else EVERY)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+EOF
+
+cat <<'EOF' >"$TEMP_DIR/dockhand-adopt.service"
+[Unit]
+Description=Adopt new stacks in /opt/stacks into Dockhand
+After=docker.service
+[Service]
+ExecStart=/usr/local/bin/dockhand-adopt
+Restart=on-failure
+RestartSec=60
+StateDirectory=dockhand-adopt
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -911,6 +1145,9 @@ cmd=(
   --upload "$TEMP_DIR/initial-startup.sh:/usr/local/bin/initial-startup.sh"
   --upload "$TEMP_DIR/initial-startup.service:/etc/systemd/system/initial-startup.service"
   --chmod 0755:/usr/local/bin/initial-startup.sh
+  --upload "$TEMP_DIR/dockhand-adopt:/usr/local/bin/dockhand-adopt"
+  --upload "$TEMP_DIR/dockhand-adopt.service:/etc/systemd/system/dockhand-adopt.service"
+  --chmod 0755:/usr/local/bin/dockhand-adopt
 )
 
 if [ "$INSTALL_DOCKGE" == "yes" ]; then

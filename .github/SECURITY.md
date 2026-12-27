@@ -20,6 +20,8 @@ Docker socket exposure. Dockhand, and Dockge when installed, have unrestricted a
 
 Root inside the Dockhand container. Dockhand runs as root inside its container, which is its default.
 
+The API token for automatic adoption. Unless you choose No in the wizard, `/opt/dockhand_secrets/api_token` (root only, 0600) holds a Dockhand API token that doesn't expire. In Dockhand's free edition a token has full admin rights, from anywhere that reaches port 3000. Root on the guest already controls Docker, so the file gives a local attacker nothing new, but a copy of the VM's disk contains it.
+
 The `deploy` user. It is in the `docker` group, which is equivalent to root on the guest.
 
 Automatic image updates. Dockhand pulls and applies new images nightly. Its scanner is off by default, so nothing is checked for known vulnerabilities until you choose one in Dockhand (Settings → Environments → the VM's environment → Security → Vulnerability scanning). With a scanner on, Dockhand blocks an update whose image has more known vulnerabilities than the running one, which still does not catch a malicious image with no known CVEs.
@@ -32,6 +34,6 @@ Dockge has no first-boot lock-down. When it is installed, first boot publishes i
 
 ## Scope
 
-Reports in scope: the provisioning script, the compose files it writes, the systemd unit, and the trust model described in the README.
+Reports in scope: the provisioning script, the compose files it writes, the systemd units, and the trust model described in the README.
 
 Out of scope: the containers themselves (file bugs upstream), Proxmox VE, Debian, Docker, the kernel, your network, your DHCP server.

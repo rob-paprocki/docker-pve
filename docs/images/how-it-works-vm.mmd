@@ -9,7 +9,7 @@ flowchart TD
   I --> J["Create the<br/>admin account,<br/>turn<br/>authentication on"]
   J --> K{{"Does Dockhand<br/>refuse an<br/>anonymous API<br/>request now?"}}
   H -->|"Yes: an<br/>earlier boot<br/>did this"| K
-  K -->|Yes| L["Republish<br/>Dockhand on<br/>port 3000,<br/>delete the<br/>secrets and<br/>disable the unit"]
+  K -->|Yes| L["Republish<br/>Dockhand on<br/>port 3000,<br/>turn on<br/>automatic<br/>adoption (unless<br/>you chose No),<br/>delete the<br/>secrets and<br/>disable the unit"]
   K -->|No| M["Exit with an<br/>error. Dockhand<br/>stays on<br/>127.0.0.1 and<br/>the unit runs<br/>again on the<br/>next boot"]
   I -.-> X("A required<br/>call fails")
   J -.-> X
