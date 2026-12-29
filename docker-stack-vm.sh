@@ -84,8 +84,8 @@ THIN="discard=on,ssd=1,"
 set -Eeuo pipefail
 trap 'error_handler $LINENO "$BASH_COMMAND"' ERR
 trap cleanup EXIT
-trap 'exit 130' SIGINT
-trap 'exit 143' SIGTERM
+trap 'stop_step; exit 130' SIGINT
+trap 'stop_step; exit 143' SIGTERM
 function error_handler() {
   local exit_code="$?"
   local line_number="$1"
@@ -122,6 +122,63 @@ function cleanup_vmid() {
 function cleanup() {
   popd &>/dev/null || true
   [ -n "${TEMP_DIR:-}" ] && rm -rf "$TEMP_DIR"
+  # Let tee print the last lines before the shell prompt comes back.
+  if [ -n "${TEE_PID:-}" ]; then
+    exec >/dev/null 2>&1
+    for _ in {1..20}; do
+      kill -0 "$TEE_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
+}
+
+# The build takes minutes, and copying the VM's disk can keep a small node too
+# busy to hold a web shell or tunnel open. Called once there are no more
+# questions: a hang-up no longer stops the build, and tee keeps writing the log
+# after the terminal is gone.
+function survive_disconnect() {
+  LOG_FILE="${LOG_FILE:-/var/log/docker-stack-vm.log}"
+  trap '' HUP
+  install -m 0600 /dev/null "$LOG_FILE"
+  exec </dev/null > >(exec tee -i -a "$LOG_FILE") 2>&1
+  TEE_PID=$!
+  echo -e "${INFO}${DGN}No more questions. If the connection drops, the build carries on. Its log is ${BGN}${LOG_FILE}${CL}"
+}
+
+# Proxmox's tools stop on a hang-up even when the script ignores it. In a session
+# of their own it never reaches them.
+function qm() {
+  setsid -w qm "$@"
+}
+
+# Runs a slow command the same way and shows how long it has taken. Its output is
+# only shown if it fails. Ctrl+C still stops it, through stop_step.
+STEP_PID=""
+function run_step() {
+  local text="$1" said="$TEMP_DIR/step.log" since=$SECONDS shown=0
+  shift
+  echo -ne "${BFR}" && msg_info "$text"
+  setsid "$@" >"$said" 2>&1 &
+  STEP_PID=$!
+  while kill -0 "$STEP_PID" 2>/dev/null; do
+    sleep 0.5
+    if [ $((SECONDS - since)) -ge $((shown + 5)) ]; then
+      shown=$((SECONDS - since))
+      echo -ne "${BFR}" && msg_info "$text (${shown} s)"
+    fi
+  done
+  if ! wait "$STEP_PID"; then
+    STEP_PID=""
+    echo && cat "$said"
+    return 1
+  fi
+  STEP_PID=""
+}
+
+function stop_step() {
+  [ -n "$STEP_PID" ] || return 0
+  kill -TERM -- "-$STEP_PID" 2>/dev/null || true
+  wait "$STEP_PID" 2>/dev/null || true
 }
 
 TEMP_DIR=$(mktemp -d)
@@ -600,25 +657,17 @@ msg_ok "Verified ${FILE} integrity"
 STORAGE_TYPE=$(pvesm status -storage "$STORAGE" | awk 'NR>1 {print $2}')
 case $STORAGE_TYPE in
 nfs | dir)
-  DISK_EXT=".qcow2"
-  DISK_REF="$VMID/"
   DISK_IMPORT="-format qcow2"
+  FORMAT="${FORMAT},format=qcow2"
   THIN=""
   ;;
 btrfs)
-  DISK_EXT=".raw"
-  DISK_REF="$VMID/"
   DISK_IMPORT="-format raw"
   THIN=""
   ;;
 esac
-for i in 0 1; do
-  disk_name="vm-${VMID}-disk-${i}${DISK_EXT:-}"
-  disk_ref="${STORAGE}:${DISK_REF:-}${disk_name}"
-  declare "DISK${i}=${disk_name}"
-  declare "DISK${i}_REF=${disk_ref}"
-done
-unset disk_name disk_ref
+
+survive_disconnect
 
 if ! command -v virt-customize &>/dev/null; then
   msg_info "Installing Pre-Requisite libguestfs-tools"
@@ -1099,7 +1148,6 @@ WantedBy=multi-user.target
 EOF
 msg_ok "Created Docker stack configuration files successfully"
 
-msg_info "Customizing Debian 13 Qcow2 Disk Image"
 
 # Write the root password to a 0600 file inside the already-mode-0700
 # $TEMP_DIR so it never appears on virt-customize's command line (which
@@ -1183,14 +1231,13 @@ cmd+=(
   --run-command 'echo -n > /etc/machine-id'
 )
 
-"${cmd[@]}" >/dev/null
+run_step "Customizing Debian 13 Qcow2 Disk Image" "${cmd[@]}"
 rm -f "$TEMP_DIR/rootpw" "$TEMP_DIR/dockhand_admin_password" "$TEMP_DIR/notification_url"
 
 msg_ok "Customized image with Docker and Dockhand successfully"
 
-msg_info "Expanding root partition to use full disk space"
 qemu-img create -f qcow2 expanded.qcow2 ${DISK_SIZE} >/dev/null 2>&1
-virt-resize --expand /dev/sda1 ${FILE} expanded.qcow2 >/dev/null 2>&1
+run_step "Expanding root partition to use full disk space" virt-resize --expand /dev/sda1 "$FILE" expanded.qcow2
 mv expanded.qcow2 ${FILE} >/dev/null 2>&1
 msg_ok "Expanded image to full size"
 
@@ -1201,11 +1248,21 @@ if [ "$INSTALL_DOCKGE" == "yes" ]; then
 fi
 qm create $VMID -agent 1${MACHINE} -tablet 0 -localtime 1 -bios ovmf${CPU_TYPE} -cores $CORE_COUNT -memory $RAM_SIZE \
   -name $HN -tags "$VM_TAGS" -net0 virtio,bridge=$BRG,macaddr=$MAC$VLAN$MTU -onboot 1 -ostype l26 -scsihw virtio-scsi-pci
-pvesm alloc $STORAGE $VMID $DISK0 4M 1>&/dev/null
-qm importdisk $VMID ${FILE} $STORAGE ${DISK_IMPORT:-} 1>&/dev/null
+# "STORAGE:1" makes Proxmox create the EFI disk (always 4 MiB) from its firmware
+# template. An empty one hangs a q35 VM before it reaches the boot loader.
+qm set $VMID -efidisk0 ${STORAGE}:1${FORMAT} >/dev/null
+# shellcheck disable=SC2086 # DISK_IMPORT is an option and its value
+run_step "Copying the VM's disk to ${STORAGE}" qm importdisk "$VMID" "$FILE" "$STORAGE" ${DISK_IMPORT:-}
+# Proxmox picks the volume's name, so read it back.
+DISK_VOLUME=$(qm config "$VMID" | awk '$1 == "unused0:" {print $2; exit}')
+if [ -z "$DISK_VOLUME" ]; then
+  echo && cat "$TEMP_DIR/step.log"
+  msg_error "The copied disk isn't on the VM. Proxmox's output is above."
+  cleanup_vmid
+  exit 1
+fi
 qm set $VMID \
-  -efidisk0 ${DISK0_REF}${FORMAT} \
-  -scsi0 ${DISK1_REF},${THIN}size=${DISK_SIZE} \
+  -scsi0 ${DISK_VOLUME},${THIN}size=${DISK_SIZE} \
   -boot order=scsi0 \
   -serial0 socket >/dev/null
 
@@ -1230,8 +1287,7 @@ qm set "$VMID" -description "$DESCRIPTION" >/dev/null
 
 msg_ok "Created Docker VM with Dockhand ${CL}${BL}(${HN})"
 if [ "$START_VM" == "yes" ]; then
-  msg_info "Starting Docker VM"
-  qm start $VMID
+  run_step "Starting Docker VM" qm start "$VMID"
   msg_ok "Started Docker VM"
 fi
 msg_ok "Completed Successfully!\n"

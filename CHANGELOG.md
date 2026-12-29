@@ -10,6 +10,15 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-29
+**Upgrading:** if you have a VM with machine type q35 that never booted, [give it a new firmware disk](README.md#troubleshooting-and-faq). Other VMs need nothing.
+
+### Fixed
+
+- VMs with machine type **q35** (an Advanced option) never booted, and both consoles stayed empty. The script gave every VM an empty firmware settings disk, which q35's firmware can't start from. Proxmox now creates that disk from its own template.
+- Losing the web shell or SSH session no longer stops the build. Once the script has asked its last question it carries on by itself and writes a log to `/var/log/docker-stack-vm.log`. Before, a dropped connection could leave a VM that was never started, with no message.
+- The slow steps show how many seconds they have taken, and why they failed if they do. Copying the VM's disk used to look stuck and hide its errors.
+
 ## [4.5.0] - 2026-12-27
 **Upgrading:** nothing to do. Only VMs you build with this version adopt new stacks automatically.
 

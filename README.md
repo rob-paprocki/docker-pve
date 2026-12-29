@@ -387,9 +387,37 @@ The wizard puts the scheme in lower case. If you add a URL in Dockhand yourself,
 </details>
 
 <details>
+<summary>My VM doesn't boot and both consoles stay empty</summary>
+
+Versions before 4.5.1 gave every VM an empty firmware settings disk. The default machine type copes with that, but a **q35** VM stops before it reaches Debian: noVNC says `Guest has not initialized the display (yet)` and xterm.js shows nothing. Give the VM a new firmware disk, as root on the Proxmox node. Replace `100` with your VM's ID and `local-lvm` with its storage:
+
+```bash
+qm stop 100 && qm set 100 -efidisk0 local-lvm:1,efitype=4m && qm start 100
+```
+
+Its main disk and settings stay as they are. The old firmware disk is then listed as an unused disk under **Hardware**, where you can remove it.
+
+</details>
+
+<details>
+<summary>The connection dropped while the script was running</summary>
+
+Once the script says `No more questions`, it carries on without you. Read its log on the Proxmox node before you run the one-liner again, or you get a second VM:
+
+```bash
+tail -f /var/log/docker-stack-vm.log
+```
+
+It ends with `Completed Successfully!` or with the error. If the connection dropped while the script was still asking questions, nothing was created, so start again.
+
+Copying the VM's disk is heavy work for a node with one slow SSD. The node can stop responding for some seconds, which is enough to lose a web shell that comes through a tunnel or proxy on that same node.
+
+</details>
+
+<details>
 <summary>How do I get a shell on the VM?</summary>
 
-Log in as root with the root password on the VM's **Console** in Proxmox. Over SSH, OpenSSH's default (`PermitRootLogin prohibit-password`) refuses root password logins, so:
+Log in as root with the root password on the VM's **Console** in Proxmox. The **Console** button at the top right opens a text terminal (xterm.js) you can paste into. **Console** in the VM's own menu opens its screen (noVNC). Over SSH, OpenSSH's default (`PermitRootLogin prohibit-password`) refuses root password logins, so:
 
 - In Default mode there's no SSH key, so use the console.
 - In Advanced mode, if you pasted a key, log in as `deploy` with it. If you allowed root SSH login, root can log in with its password, and with the key if you gave one.
@@ -436,7 +464,7 @@ Since 4.0.0 the script installs Dockhand instead of both, with Dockge as an opti
 - No GPG check of the Debian image, until Debian's cloud team signs per-distribution images. The monthly [external-upstream-watch](.github/workflows/external-upstream-watch.yml) workflow opens an issue when a signature file appears.
 - amd64 only. The script exits on other architectures, such as Proxmox on ARM (PiMox).
 - Each run downloads the current `trixie/latest` image and the current Docker CE packages, so two runs weeks apart can produce slightly different VMs. Only the two container images are pinned; [UPSTREAMS.md](UPSTREAMS.md) lists each pin and how to bump it.
-- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. On 2026-12-24 the whole script ran in Default mode on Proxmox VE 9.3.1: the VM came up with Dockhand locked down, and the paired stack was installed in it from its own README. On 2026-12-27 it ran the same way for automatic adoption: the paired stack, a compose file saved in two halves and a stack added while Dockhand was down were each listed once, and adoption kept working after a password change, a replaced token and a reboot. A stack deployed from Git was checked the same day in a Debian 13 container. No other Proxmox VE version has had such a run, so the rest of the supported range comes from the script's version check.
+- Testing so far: CI runs `shellcheck` on every pull request. For 4.0.0, the first-boot script was run against `fnsys/dockhand:v1.0.57` on a plain Docker host (fresh installs with and without Dockge and notifications, a re-run, recovery from an interrupted first boot, a rejected password). On 2026-12-23 it was run against `v1.0.62` in a Debian 13 container, with and without a notification URL, then re-run and recovered from two interrupted runs. Unhealthy, out-of-memory, disk, newer-version and update messages reached a local stand-in for a webhook. Nothing was sent to Discord itself. On 2026-12-24 the whole script ran in Default mode on Proxmox VE 9.3.1: the VM came up with Dockhand locked down, and the paired stack was installed in it from its own README. On 2026-12-27 it ran the same way for automatic adoption: the paired stack, a compose file saved in two halves and a stack added while Dockhand was down were each listed once, and adoption kept working after a password change, a replaced token and a reboot. A stack deployed from Git was checked the same day in a Debian 13 container. On 2026-12-28 the script built a q35 and an i440fx VM on the same version, with the connection cut during the build both times; both VMs booted with Dockhand and Dockge running. No other Proxmox VE version has had such a run, so the rest of the supported range comes from the script's version check.
 
 ## Getting help
 
