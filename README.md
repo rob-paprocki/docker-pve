@@ -20,13 +20,13 @@ It pairs with [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorre
 
 ## Highlights
 
-- **Dockhand is password-protected before port 3000 opens.** First boot creates Dockhand's `admin` account and turns its login on while Dockhand listens only on `127.0.0.1`, then publishes it on port 3000. If a required step fails, Dockhand stays on `127.0.0.1` and setup runs again on the next boot.
-- **Nothing left to install.** Docker, the packages and the first-boot service go into Debian's official cloud image before the VM starts.
-- **Containers kept up to date.** Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. Debian's own packages are [up to you](#troubleshooting-and-faq).
-- **New stacks list themselves.** Put a folder with a compose file in `/opt/stacks` and Dockhand lists it as a stack within half a minute. Dockhand alone waits for you to adopt each one by hand.
-- **Alerts, if you want them.** Paste a Discord webhook URL or an Apprise-style URL and Dockhand [tells you](#notifications) what the nightly update did, when a container turns unhealthy or runs out of memory, when Docker's data passes a size limit, and when a pinned image has a newer version tag.
-- **Careful with secrets and remote code.** Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The Dockhand and Dockge images are pinned by tag.
-- **Ready for the paired stack.** A `deploy` user with uid and gid 1000 in the `docker` group, plus `git` and `python3-venv`.
+- Dockhand is password-protected before port 3000 opens. First boot creates Dockhand's `admin` account and turns its login on while Dockhand listens only on `127.0.0.1`, then publishes it on port 3000. If a required step fails, Dockhand stays on `127.0.0.1` and setup runs again on the next boot.
+- Docker, the packages and the first-boot service go into Debian's official cloud image before the VM starts, so there's nothing to install afterwards.
+- Every night at 04:00, host time, Dockhand updates the containers' images. It can also hold back an update whose new image has more known vulnerabilities than the running one, but only after you turn on a vulnerability scanner, which is off by default. Debian's own packages are [up to you](#troubleshooting-and-faq).
+- Put a folder with a compose file in `/opt/stacks` and Dockhand lists it as a stack within half a minute. Without docker-pve, Dockhand waits for you to adopt each one by hand.
+- If you want alerts, paste a Discord webhook URL or an Apprise-style URL and Dockhand [tells you](#notifications) what the nightly update did, when a container turns unhealthy or runs out of memory, when Docker's data passes a size limit, and when a pinned image has a newer version tag.
+- Passwords never go on a command line, and their first-boot copies are deleted once setup succeeds. The Dockhand and Dockge images are pinned by tag.
+- For the paired stack there's a `deploy` user with uid and gid 1000 in the `docker` group, plus `git` and `python3-venv`.
 
 **Does not:** set a static IP (the VM starts on DHCP), run on arm64 hosts, or keep Debian's own packages patched for you. [Known limitations](#known-limitations) has the rest.
 
@@ -70,7 +70,7 @@ Confirm the first prompt, then answer **Yes** to "Use Default Settings?" for a V
    bash -c "$(curl -fsSL https://raw.githubusercontent.com/rob-paprocki/qbittorrent-vpn-docker/main/platforms/docker/install.sh)"
    ```
 
-   It puts the stack in `/opt/stacks/torrent-stack`, starts its setup editor on port 9191 and prints the editor's password. Enter your VPN settings there and press **Apply**. Dockhand lists the stack by itself; if you turned that off in the wizard, use **Stacks → Adopt**. Keep changing its settings in its own editor. Keep the `torrent-stack` folder name too: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
+   It puts the stack in `/opt/stacks/torrent-stack` and starts its launchpad, a web page on port 9191. Open the page's **Settings** tab with the login from the terminal, enter your VPN details and press **Apply**. Change its settings there later too. Dockhand lists the stack by itself; if you turned that off in the wizard, use **Stacks → Adopt**. Keep the `torrent-stack` folder name too: Dockge names stacks after their folder and shows the stack twice when that differs from the compose project name.
 
 ## How it works
 
@@ -190,7 +190,7 @@ The VM also gets:
 - Docker CE (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-compose-plugin`) from Docker's Debian repository.
 - `qemu-guest-agent`, with the agent enabled on the VM, so the Proxmox UI can read the VM's IP and shut it down cleanly.
 - A `deploy` user (uid and gid 1000, in the `docker` group, no password) so stacks that run as `PUID=1000`/`PGID=1000`, such as [qbittorrent-vpn-docker](https://github.com/rob-paprocki/qbittorrent-vpn-docker), can own their data folders under `/opt/stacks/` directly. Log in as `deploy` with the SSH key from the wizard, or with `su - deploy` from root.
-- `openssh-server`, `git` and `python3-venv`. The paired stack needs the last two: `git` to clone it, and `python3-venv` so its host-side setup editor (`scripts/setup.sh`) can build its Python venv. The Debian 13 `nocloud` image ships `python3` but neither of these.
+- `openssh-server`, `git` and `python3-venv`. The paired stack needs the last two: `git` to clone it, and `python3-venv` so its launchpad (`scripts/setup.sh`) can build its Python venv. The Debian 13 `nocloud` image ships `python3` but neither of these.
 - `initial-startup.service`, which runs on first boot, starts Dockge (if you chose it) and Dockhand, configures Dockhand, and disables itself once it succeeds.
 - `dockhand-adopt.service`, which [adopts new stacks](#automatic-adoption) into Dockhand.
 - An empty `/etc/machine-id`, so the VM generates its own on first boot.

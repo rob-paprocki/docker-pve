@@ -10,6 +10,14 @@ The script builds a new VM each time it runs and leaves existing VMs alone, so a
 
 ## [Unreleased]
 
+## [4.5.2] - 2027-01-01
+
+**Upgrading:** nothing to do.
+
+### Changed
+
+- README: the paired stack's setup page is now its launchpad, and the highlights are shorter.
+
 ## [4.5.1] - 2026-12-29
 **Upgrading:** if you have a VM with machine type q35 that never booted, [give it a new firmware disk](README.md#troubleshooting-and-faq). Other VMs need nothing.
 
